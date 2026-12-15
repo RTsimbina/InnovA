@@ -28,8 +28,13 @@ describe('possedeFileTravail — qui dispose d\u2019une file de traitement', () 
     expect(possedeFileTravail(moi)).toBe(true);
     expect(possedeFileTravail(r2)).toBe(true);
     expect(possedeFileTravail({ role: 'SANTE', userId: 'x' })).toBe(true);
-    expect(possedeFileTravail({ role: 'ACCUEIL', userId: 'x' })).toBe(true);
     expect(possedeFileTravail({ role: 'COMPTABILITE', userId: 'x' })).toBe(true);
+  });
+
+  it('§9 (audit 2026-12) : ACCUEIL est exclu de l\'espace commun de traitement', () => {
+    // L'espace de réception/création/affectation de l'Accueil reste la vue
+    // Accueil — « Mon tableau de bord » ne lui construit aucune file.
+    expect(possedeFileTravail({ role: 'ACCUEIL', userId: 'x' })).toBe(false);
   });
 
   it('§4 : DG et Administrateur sont en CONSULTATION — pas de file (fail-closed)', () => {
@@ -145,14 +150,11 @@ describe('§9 — la comptabilité traite son étape uniquement', () => {
   });
 });
 
-describe('§9 — l\u2019Accueil conserve sa fonction de réception', () => {
-  it('à traiter : la file REÇU (vérifier, affecter, transmettre)', () => {
-    const w = whereFichierEspaceTravail({ role: 'ACCUEIL', userId: 'u-acc' }, 'a-traiter');
-    expect(w).toEqual({ statut: 'RECU' });
-  });
-
-  it('pas de retours dans le circuit d\u2019accueil', () => {
-    expect(whereFichierEspaceTravail({ role: 'ACCUEIL', userId: 'u-acc' }, 'retours')).toBeNull();
+describe('§9 (audit 2026-12) — ACCUEIL exclu de « Mon tableau de bord »', () => {
+  it('aucune file construite pour ACCUEIL (fail-closed, comme DG)', () => {
+    for (const fichier of ['a-traiter', 'retours', 'traites', 'dispatch'] as const) {
+      expect(whereFichierEspaceTravail({ role: 'ACCUEIL', userId: 'u-acc' }, fichier)).toBeNull();
+    }
   });
 });
 

@@ -3,9 +3,10 @@ import { db } from '@/lib/db';
 import { checkAuth } from '@/lib/authorize';
 import { verifierPlafondAnnuel, type PlafondCheckResult } from '@/lib/plafond-check';
 import { trouverBaremeValide } from '@/lib/baremes-validite';
+import { calculerRemboursement } from '@/lib/services/calcul-remboursement';
 import { parseJsonBody } from '@/lib/validation/parse';
 import { techniqueBaremeSchema } from '@/lib/validation';
-import { Decimal, enNombre, superieurA, minDecimal, appliquerTaux, moins, formaterNombre } from '@/lib/money';
+import { Decimal, enNombre, superieurA, minDecimal, formaterNombre } from '@/lib/money';
 
 // ─── POST : Calculer le ticket modérateur + vérification plafond annuel ──────
 
@@ -80,14 +81,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Le plafond annuel est vérifié à la MÊME date de prestation que la
-    // sélection du barème (cohérence temporelle complète du calcul, P1).
-
     // ─── Vérification du plafond annuel (si assureId fourni) ────────────────
     let plafondCheck: PlafondCheckResult | null = null;
-    // montantCouvertFinal reste en Decimal jusqu'aux conversions d'affichage
-    let montantCouvertFinal: Decimal | number = minDecimal(montantReclame, bareme.plafond) ?? montantReclame;
-
     if (assureId) {
       try {
         plafondCheck = await verifierPlafondAnnuel({
@@ -98,52 +93,66 @@ export async function POST(request: NextRequest) {
           prestataireId: prestataireId || undefined,
           datePrestation,
         });
-
-        // Si le plafond annuel est vérifié, utiliser le montant couvert
-        // qui tient compte du reliquat réel (et non juste le plafond du barème)
-        if (plafondCheck.details.montantCouvert != null) {
-          montantCouvertFinal = plafondCheck.details.montantCouvert;
-        }
       } catch (err) {
         console.error('[BAREMES] Erreur vérification plafond annuel :', err);
         // En cas d'erreur de vérification, on poursuit avec le calcul de base
       }
     }
 
-    // Calcul du ticket modérateur (Decimal exact — plan P3)
-    const montantCouvertDecimal = minDecimal(montantCouvertFinal, bareme.plafond) ?? new Decimal(0);
-    const montantRembourse = appliquerTaux(montantCouvertDecimal, bareme.tauxCouverture) ?? new Decimal(0);
-    const ticketModerateur = moins(montantReclame, montantRembourse) ?? new Decimal(0);
+    // ─── Calcul via le SERVICE MÉTIER CENTRALISÉ (audit 2026-12 §13) ────────
+    // La carte de calcul du formulaire doit afficher le MÊME résultat que
+    // celui qui sera ENREGISTRÉ à la création du dossier (POST /api/dossiers
+    // passe par calculerRemboursement) : prise en charge théorique = frais ×
+    // taux, puis le plafond borne la prise en charge APRÈS le taux (la prise
+    // en charge autorisée) et le ticket modérateur = dépense − autorisée.
+    // Ancien moteur local (le plafond bornait la base AVANT le taux) :
+    // 100 000 Ar à 80 % plafonnés à 50 000 affichaient 40 000 remboursés /
+    // TM 60 000, alors que le dossier enregistré porte 50 000 / 50 000.
+    const consommeActe = plafondCheck?.details.consommeActe ?? 0;
+    const calcul = calculerRemboursement({
+      montantFrais: montantReclame,
+      tauxCouverture: bareme.tauxCouverture,
+      plafondAnnuel: enNombre(bareme.plafond) ?? 0,
+      consommationAnterieure: consommeActe,
+    });
+    const montantRembourse = calcul.priseEnChargeAutorisee ?? 0;
+    const ticketModerateur = calcul.ticketModerateur ?? Math.max(0, montantReclame - montantRembourse);
 
-    // Construction de l'explication en français
-    const plafondAtteint = superieurA(montantReclame, bareme.plafond);
+    // montantCouvert (sémantique historique) = base soumise au plafond :
+    // min(montant réclamé, reliquat acte réel quand l'assuré est connu).
+    let montantCouvertFinal: Decimal | number = minDecimal(montantReclame, bareme.plafond) ?? montantReclame;
+    if (plafondCheck?.details.montantCouvert != null) {
+      montantCouvertFinal = plafondCheck.details.montantCouvert;
+    }
+
+    // Construction de l'explication en français (monnaie : Ariary)
+    const plafondAtteint = superieurA(montantReclame, bareme.plafond) || (calcul.depassementPlafond ?? 0) > 0;
     const plafondAnnuelAtteint = plafondCheck ? !plafondCheck.autorise : false;
     let explication: string;
 
     if (plafondAnnuelAtteint) {
-      // Plafond annuel épuisé — message prioritaire
+      // Plafond annuel épuisé — message prioritaire (moteur central)
       explication = plafondCheck!.message;
     } else if (plafondAtteint) {
       explication = [
         `Pour la prestation "${prestation}" de la société "${societe.nom}" :`,
-        `Le montant réclamé (${formaterNombre(montantReclame)} FCFA) dépasse le plafond de ${formaterNombre(bareme.plafond)} FCFA.`,
-        `Le montant couvert est donc plafonné à ${formaterNombre(montantCouvertFinal)} FCFA.`,
-        `Avec un taux de couverture de ${bareme.tauxCouverture}%, le montant remboursé est de ${formaterNombre(montantRembourse)} FCFA.`,
-        `Le ticket modérateur à la charge du bénéficiaire est de ${formaterNombre(ticketModerateur)} FCFA.`,
+        `Le montant réclamé (${formaterNombre(montantReclame)} Ar) dépasse le plafond disponible de ${formaterNombre(enNombre(montantCouvertFinal) ?? 0)} Ar.`,
+        `Avec un taux de couverture de ${bareme.tauxCouverture} %, la prise en charge autorisée est de ${formaterNombre(montantRembourse)} Ar.`,
+        `Le ticket modérateur à la charge du bénéficiaire est de ${formaterNombre(ticketModerateur)} Ar.`,
       ].join(' ');
     } else {
       explication = [
         `Pour la prestation "${prestation}" de la société "${societe.nom}" :`,
-        `Le montant réclamé (${formaterNombre(montantReclame)} FCFA) est dans la limite du plafond de ${formaterNombre(bareme.plafond)} FCFA.`,
-        `Avec un taux de couverture de ${bareme.tauxCouverture}%, le montant remboursé est de ${formaterNombre(montantRembourse)} FCFA.`,
-        `Le ticket modérateur à la charge du bénéficiaire est de ${formaterNombre(ticketModerateur)} FCFA.`,
+        `Le montant réclamé (${formaterNombre(montantReclame)} Ar) est couvert.`,
+        `Avec un taux de couverture de ${bareme.tauxCouverture} %, la prise en charge est de ${formaterNombre(montantRembourse)} Ar et le ticket modérateur de ${formaterNombre(ticketModerateur)} Ar.`,
       ].join(' ');
     }
 
-    // Ajouter les infos de consommation annuelle à l'explication
-    if (plafondCheck && plafondCheck.autorise && plafondCheck.details.reliquatActe !== undefined) {
+    // Ajouter les infos de consommation annuelle à l'explication (garde
+    // contre la division par 0 / plafond absent — audit §13 formatAr).
+    if (plafondCheck && plafondCheck.autorise && plafondCheck.details.reliquatActe !== undefined && (plafondCheck.details.plafondActe ?? 0) > 0) {
       const pctActe = ((plafondCheck.details.consommeActe! / plafondCheck.details.plafondActe!) * 100).toFixed(1);
-      explication += ` Consommation annuelle ${prestation} : ${pctActe}% (${plafondCheck.details.consommeActe!.toLocaleString('fr-FR')} / ${plafondCheck.details.plafondActe!.toLocaleString('fr-FR')} FCFA), reliquat : ${plafondCheck.details.reliquatActe!.toLocaleString('fr-FR')} FCFA.`;
+      explication += ` Consommation annuelle ${prestation} : ${pctActe} % (${(plafondCheck.details.consommeActe ?? 0).toLocaleString('fr-FR')} / ${(plafondCheck.details.plafondActe ?? 0).toLocaleString('fr-FR')} Ar), reliquat : ${(plafondCheck.details.reliquatActe ?? 0).toLocaleString('fr-FR')} Ar.`;
     }
 
     const response: Record<string, unknown> = {
@@ -165,8 +174,15 @@ export async function POST(request: NextRequest) {
         plafondAtteint: plafondAtteint || plafondAnnuelAtteint,
         montantCouvert: enNombre(montantCouvertFinal),
         tauxCouverture: bareme.tauxCouverture,
-        montantRembourse: Math.round(enNombre(montantRembourse) ?? 0),
-        ticketModerateur: Math.round(enNombre(ticketModerateur) ?? 0),
+        // Audit 2026-12 §13 : décomposition métier du moteur centralisé
+        // (identique à l'enregistrement du dossier — partAssureur = prise en
+        // charge autorisée après plafond).
+        priseEnChargeTheorique: calcul.priseEnChargeTheorique,
+        partContractuelleAssure: calcul.partContractuelleAssure,
+        partAssureur: montantRembourse,
+        depassementPlafond: calcul.depassementPlafond,
+        montantRembourse: Math.round(montantRembourse),
+        ticketModerateur: Math.round(ticketModerateur),
       },
       explication,
     };

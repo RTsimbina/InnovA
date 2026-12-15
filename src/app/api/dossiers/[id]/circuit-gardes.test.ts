@@ -340,12 +340,12 @@ describe('Circuit cible — exclusion médicale (médecin conseil)', () => {
     expect(txMocks.dossierUpdate).not.toHaveBeenCalled();
   });
 
-  it('l\u2019exclusion ne s\u2019applique qu\u2019en analyse (EN_PAIEMENT → 409)', async () => {
+  it('l\u2019exclusion ne s\u2019applique qu\u2019en analyse (EN_PAIEMENT → 403 : verrou transmetteur — le médecin n\u2019est plus responsable après validation)', async () => {
     dbMocks.dossierFindUnique.mockResolvedValue({ ...dossierBase(), statut: 'EN_PAIEMENT' });
 
     const res = await PATCH(requetePatch({ montantExclu: 200000, motifExclusion: 'x' }, 'SANTE'), CONTEXTE);
 
-    expect(res.status).toBe(409);
+    expect(res.status).toBe(403);
     expect(txMocks.dossierUpdate).not.toHaveBeenCalled();
   });
 });

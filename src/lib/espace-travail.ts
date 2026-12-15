@@ -50,9 +50,12 @@ export const STATUTS_TRANSMISSION_PAR_ROLE: Record<string, string[]> = {
  * L'utilisateur dispose-t-il d'une file de travail personnelle ?
  * DG et Administrateur sont en CONSULTATION : aucun traitement ne leur
  * est proposé dans « Mon tableau de bord » (règle du cahier des charges §4).
+ * ACCUEIL est EXCLU de l'espace commun de traitement (audit 2026-12 §9) :
+ * son espace de réception, de création et d'affectation reste la vue
+ * Accueil — le tableau de bord lui renvoie le bandeau espaceReception.
  */
 export function possedeFileTravail(identite: IdentiteTravail): boolean {
-  return ['ACCUEIL', 'SANTE', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'].includes(
+  return ['SANTE', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'].includes(
     identite.role,
   );
 }
@@ -112,11 +115,6 @@ export function whereFichierEspaceTravail(
 
   // « À traiter » : la file ouverte du rôle.
   switch (identite.role) {
-    case 'ACCUEIL':
-      // Réception : vérifier les informations, affecter le médecin-conseil,
-      // transmettre (ou rejet administratif). L'espace de réception reste la
-      // vue Accueil ; le tableau de bord en donne la mesure et l'accès.
-      return { statut: 'RECU' };
     case 'SANTE':
       // Affectation nominative (refonte « reste à faire ») : les dossiers que
       // l'Accueil m'a personnellement affectés + les dossiers NON affectés de

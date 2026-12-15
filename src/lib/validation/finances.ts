@@ -173,13 +173,6 @@ export const baremePatchSchema = z.object({
   active: z.boolean({ message: "Le champ 'active' doit être un booléen" }),
 });
 
-/** POST /api/baremes/calculer — simulation de remboursement. */
-export const baremeCalculerSchema = z.object({
-  societeId: idSchema,
-  prestation: prestationBaremeSchema,
-  montantReclame: montantPositif,
-});
-
 /** POST /api/technique/baremes — calcul technique avec plafond assuré. */
 export const techniqueBaremeSchema = z.object({
   societeId: idSchema,

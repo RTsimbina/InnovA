@@ -8,11 +8,11 @@ import {
   avecPerimetreSociete,
 } from "@/lib/data-isolation";
 import { Prisma } from "@prisma/client";
-import { verifierPlafondAnnuel, fenetreAnnuelle, type PlafondCheckResult } from "@/lib/plafond-check";
+import { verifierPlafondAnnuel, fenetreAnnuelle, PLAFOND_INDIVIDUEL_ANNUEL, type PlafondCheckResult } from "@/lib/plafond-check";
 import { synchroniserEtapes } from "@/lib/kpi-etapes";
 import { serialiserHistorique, validerEntreeHistorique } from "@/lib/historique-dossier";
 import { trouverBaremeValide } from "@/lib/baremes-validite";
-import { sommer, superieurOuEgal, enNombre } from "@/lib/money";
+import { sommer, superieurOuEgal, superieurA, enNombre } from "@/lib/money";
 import { calculerRemboursement } from "@/lib/services/calcul-remboursement";
 import { parseJsonBody } from "@/lib/validation/parse";
 import { dossierCreateSchema } from "@/lib/validation";
@@ -359,7 +359,7 @@ export async function POST(request: NextRequest) {
 
       // Bloquer si le plafond est atteint (assuré inactif, plafond acte/global épuisé)
       if (!plafondResult.autorise &&
-          ['ASSURE_INACTIF', 'PLAFOND_ACTE_ATTEINT', 'PLAFOND_GLOBAL_ATTEINT', 'PRESTATAIRE_INACTIF'].includes(plafondResult.raison)) {
+          ['ASSURE_INACTIF', 'PLAFOND_ACTE_ATTEINT', 'PLAFOND_INDIVIDUEL_ATTEINT', 'PLAFOND_GLOBAL_ATTEINT', 'PRESTATAIRE_INACTIF'].includes(plafondResult.raison)) {
         return NextResponse.json({ erreur: plafondResult.message,
             plafondAtteint: true,
             plafondDetails: plafondResult.details,
@@ -536,6 +536,23 @@ export async function POST(request: NextRequest) {
           if (baremeTx && superieurOuEgal(consomme, baremeTx.plafond)) {
             throw new Error(`PLAFOND_ATTEINT_TRANSACTION: Plafond ${typeDossier} atteint lors de la création`);
           }
+          // ─── Audit 2026-12 §12 — plafond annuel INDIVIDUEL (3 500 000 Ar
+          // par bénéficiaire) : consommation TOUS actes confondus du
+          // bénéficiaire, même fenêtre/année et mêmes statuts consommateurs —
+          // le plafond familial n'est jamais mutualisé entre bénéficiaires.
+          const plafondIndividuTx = await tx.dossier.findMany({
+            where: {
+              assureId,
+              societeId,
+              dateReception: { gte: fenetreConsommation.debut, lte: fenetreConsommation.fin },
+              statut: { in: ['EN_ANALYSE', 'VALIDE', 'EN_COMPTABILITE', 'EN_PAIEMENT', 'PAYE'] },
+            },
+            select: { montantValide: true, montantPaye: true, montantReclame: true },
+          });
+          const consommeIndividu = sommer(plafondIndividuTx.map(d => d.montantPaye ?? d.montantValide ?? d.montantReclame));
+          if (superieurOuEgal(consommeIndividu, PLAFOND_INDIVIDUEL_ANNUEL)) {
+            throw new Error('PLAFOND_ATTEINT_TRANSACTION: Plafond annuel individuel (3 500 000 Ar par bénéficiaire) atteint lors de la création');
+          }
           // ─── P2-04 : recalcul dans la transaction (consommation À JOUR) ──
           // Le montant pré-calculé hors transaction peut reposer sur une
           // consommation périmée (une création concurrente a committé pendant
@@ -551,6 +568,13 @@ export async function POST(request: NextRequest) {
             });
             finalMontantValide = calculTx.priseEnChargeAutorisee;
             finalTicketModerateur = calculTx.ticketModerateur;
+            // Cap individuel : la prise en charge ne dépasse jamais le
+            // reliquat individuel du bénéficiaire (3 500 000 Ar/an — §12.4).
+            const reliquatIndividu = PLAFOND_INDIVIDUEL_ANNUEL.minus(consommeIndividu);
+            if (finalMontantValide !== null && superieurA(finalMontantValide, reliquatIndividu)) {
+              finalMontantValide = enNombre(reliquatIndividu) ?? 0;
+              finalTicketModerateur = Math.max(0, montantReclame - (enNombre(reliquatIndividu) ?? 0));
+            }
           }
         }
 

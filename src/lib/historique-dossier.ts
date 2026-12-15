@@ -37,6 +37,12 @@ export const entreeHistoriqueSchema = z
     statutPrecedent: z.string().optional(),
     /** Identifiant de l'auteur interne (writer de transition). */
     userId: z.string().optional(),
+    /** Rôle de l'auteur interne, figé à l'écriture (audit 2026-12 §11). */
+    auteurRole: z.string().optional(),
+    /** Responsable du dossier AVANT l'action — "Nom (RÔLE)" (audit §11). */
+    responsablePrecedent: z.string().optional(),
+    /** Responsable APRÈS l'action — destinataire de l'étape suivante (§11). */
+    responsableSuivant: z.string().optional(),
   })
   .strict();
 

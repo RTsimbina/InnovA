@@ -160,3 +160,65 @@ describe('verifierPlafondAnnuel — consommation et blocages (BIZ-1)', () => {
     expect(res.details.reliquatActe).toBe(50000);
   });
 });
+
+describe('Plafond annuel INDIVIDUEL (audit 2026-12 §12 — 3 500 000 Ar par bénéficiaire)', () => {
+  /** Le moteur interroge la consommation 2× : par type d'acte puis tous actes. */
+  function consommationParActe(consommationActe: unknown[], consommationGlobale: unknown[]) {
+    dbMocks.dossierFindMany.mockImplementation((args: { where: { typeDossier?: string } }) => {
+      if (args?.where?.typeDossier) return Promise.resolve(consommationActe);
+      return Promise.resolve(consommationGlobale);
+    });
+  }
+
+  it('PLAFOND_INDIVIDUEL_ATTEINT : consommation tous actes ≥ 3 500 000 Ar → bloqué', async () => {
+    // Plafond acte 5 M et plafond global société 5 M : seuls les DEUX petits
+    // plafonds sont OK — le cap INDIVIDUEL (3,5 M) est le seul à trancher.
+    dbMocks.baremeFindFirst.mockResolvedValue(baremeValide(5_000_000));
+    dbMocks.baremeFindMany.mockResolvedValue([baremeValide(5_000_000)]);
+    consommationParActe([], [{ montantPaye: 3_600_000, montantValide: 3_600_000, montantReclame: 3_600_000 }]);
+
+    const res = await verifierPlafondAnnuel({
+      assureId: ASSURE, societeId: SOCIETE, typeActe: 'CONSULTATION',
+      montantDemande: 10_000, datePrestation: new Date('2026-03-01'), dateReception: new Date('2026-03-01'),
+    });
+
+    expect(res.autorise).toBe(false);
+    expect(res.raison).toBe('PLAFOND_INDIVIDUEL_ATTEINT');
+    expect(res.details.plafondIndividuel).toBe(3_500_000);
+    expect(res.details.consommeIndividuel).toBe(3_600_000);
+    expect(res.details.reliquatIndividuel).toBe(0);
+  });
+
+  it('le plafond individuel borne la prise en charge : remboursé = min(théorique, reliquat individuel)', async () => {
+    dbMocks.baremeFindFirst.mockResolvedValue(baremeValide(5_000_000));
+    dbMocks.baremeFindMany.mockResolvedValue([baremeValide(5_000_000)]);
+    // 3 400 000 consommés tous actes → reliquat individuel 100 000
+    consommationParActe([], [{ montantPaye: 3_400_000, montantValide: 3_400_000, montantReclame: 3_400_000 }]);
+
+    const res = await verifierPlafondAnnuel({
+      assureId: ASSURE, societeId: SOCIETE, typeActe: 'CONSULTATION',
+      montantDemande: 200_000, datePrestation: new Date('2026-03-01'), dateReception: new Date('2026-03-01'),
+    });
+
+    // théorique 200 000 × 70 % = 140 000 > reliquat individuel 100 000
+    expect(res.autorise).toBe(true);
+    expect(res.details.reliquatIndividuel).toBe(100_000);
+    expect(res.details.partAssureur).toBe(100_000);
+    expect(res.details.ticketModerateur).toBe(100_000);
+    expect(res.alertes.some((a) => a.message.includes('plafond annuel individuel'))).toBe(true);
+  });
+
+  it('sans assureId (prévisualisation générique), le cap individuel ne s\'applique pas', async () => {
+    dbMocks.baremeFindFirst.mockResolvedValue(baremeValide(5_000_000));
+    dbMocks.baremeFindMany.mockResolvedValue([baremeValide(5_000_000)]);
+    consommationParActe([], [{ montantPaye: 3_600_000, montantValide: 3_600_000, montantReclame: 3_600_000 }]);
+
+    const res = await verifierPlafondAnnuel({
+      societeId: SOCIETE, typeActe: 'CONSULTATION',
+      montantDemande: 10_000, datePrestation: new Date('2026-03-01'),
+    });
+
+    expect(res.details.plafondIndividuel).toBeNull();
+    expect(res.details.reliquatIndividuel).toBeNull();
+  });
+});

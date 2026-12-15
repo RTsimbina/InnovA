@@ -19,6 +19,17 @@ import { Decimal, enNombre, sommer, superieurA, superieurOuEgal, inferieurOuEgal
 import { dedupliquerEnVigueur, trouverBaremeValide, type BaremeDated } from './baremes-validite';
 import { calculerRemboursement } from './services/calcul-remboursement';
 
+// ─── Plafond annuel INDIVIDUEL par bénéficiaire (audit 2026-12 §12.1) ───────
+// 3 500 000 Ar par bénéficiaire couvert et par année contractuelle, EN PLUS
+// des plafonds PAR TYPE D'ACTE du barème : le remboursement effectif est
+// borné par les DEUX (min des deux reliquats). Le plafond FAMILIAL
+// (3 500 000 × nombre de bénéficiaires) n'est JAMAIS mutualisé : chaque
+// bénéficiaire (assuré principal, conjoint, enfants, père, mère, autres
+// ayant droit) consomme son PROPRE plafond — l'imputation est faite par
+// assureId (le modèle Assure porte typeBeneficiaire et le rattachement
+// famille), jamais automatiquement à l'assuré principal.
+export const PLAFOND_INDIVIDUEL_ANNUEL = new Decimal(3_500_000);
+
 /** Taux de consommation en % : consommé / plafond × 100 (Decimal exact). */
 function tauxConsommation(consomme: Decimal, plafond: Decimal): Decimal | null {
   if (plafond.isZero()) return null;
@@ -31,7 +42,7 @@ export interface PlafondCheckResult {
   /** true = le montant demandé est couvert, false = bloqué ou partiel */
   autorise: boolean;
   /** Code de raison si bloqué */
-  raison: 'OK' | 'ASSURE_INACTIF' | 'PLAFOND_ACTE_ATTEINT' | 'PLAFOND_GLOBAL_ATTEINT' | 'MONTANT_DEPASSE_RELIQUAT' | 'ACTE_NON_COVERT' | 'PRESTATAIRE_INACTIF';
+  raison: 'OK' | 'ASSURE_INACTIF' | 'PLAFOND_ACTE_ATTEINT' | 'PLAFOND_INDIVIDUEL_ATTEINT' | 'PLAFOND_GLOBAL_ATTEINT' | 'MONTANT_DEPASSE_RELIQUAT' | 'ACTE_NON_COVERT' | 'PRESTATAIRE_INACTIF';
   /** Message lisible */
   message: string;
   /** Détails chiffrés (null = non calculé / non applicable) */
@@ -54,6 +65,10 @@ export interface PlafondCheckResult {
     plafondGlobal?: number | null;
     consommeGlobal?: number | null;
     reliquatGlobal?: number | null;
+    /** Plafond annuel INDIVIDUEL du bénéficiaire (3 500 000 Ar — audit §12). */
+    plafondIndividuel?: number | null;
+    consommeIndividuel?: number | null;
+    reliquatIndividuel?: number | null;
     nbActesIdentiques?: number;
     prestataireActifPourSociete?: boolean;
     /** Version du barème appliquée (P1) — figée sur le dossier au calcul. */
@@ -291,6 +306,18 @@ export async function verifierPlafondAnnuel(opts: {
   const plafondGlobal = sommer(baremes.map(b => b.plafond));
   const reliquatGlobal = calculerReliquat(plafondGlobal, consommeGlobal) ?? new Decimal(0);
 
+  // ─── 4bis. Plafond annuel INDIVIDUEL du bénéficiaire (audit 2026-12 §12) ─
+  // Quand un assureId est fourni, consommeGlobal ci-dessus EST la
+  // consommation annuelle TOUS actes confondus du bénéficiaire (whereBase
+  // porte assureId) : elle est bornée au cap individuel de 3 500 000 Ar.
+  // Sans assureId (prévisualisation générique), le cap individuel ne peut
+  // pas être évalué — il ne s'applique pas.
+  const plafondIndividuelActif = !!assureId;
+  const reliquatIndividuel = plafondIndividuelActif
+    ? calculerReliquat(PLAFOND_INDIVIDUEL_ANNUEL, consommeGlobal) ?? new Decimal(0)
+    : null;
+  const reliquatIndividuelNum = reliquatIndividuel !== null ? (enNombre(reliquatIndividuel) ?? 0) : null;
+
   // ─── 5. Alertes ──────────────────────────────────────────────────────────
   const alertes: { type: 'info' | 'warning' | 'danger'; message: string }[] = [];
 
@@ -315,6 +342,33 @@ export async function verifierPlafondAnnuel(opts: {
       alertes: [{
         type: 'danger',
         message: `PLAFOND ATTEINT — L'assuré a épuisé son plafond ${typeActe} pour l'année ${fenetre.annee}.`,
+      }],
+    };
+  }
+
+  // 5b-bis. Plafond annuel INDIVIDUEL atteint → BLOQUANT (comparaison exacte)
+  if (plafondIndividuelActif && superieurOuEgal(consommeGlobal, PLAFOND_INDIVIDUEL_ANNUEL)) {
+    return {
+      autorise: false,
+      raison: 'PLAFOND_INDIVIDUEL_ATTEINT',
+      message: `Plafond annuel individuel déjà atteint (${formaterAr(consommeGlobal)} / ${formaterAr(PLAFOND_INDIVIDUEL_ANNUEL)} par bénéficiaire). Aucun reliquat individuel disponible.`,
+      details: {
+        prestation: typeActe,
+        plafondActe: enNombre(bareme.plafond),
+        consommeActe: enNombre(consommeActe),
+        reliquatActe: enNombre(reliquatActe),
+        plafondIndividuel: enNombre(PLAFOND_INDIVIDUEL_ANNUEL),
+        consommeIndividuel: enNombre(consommeGlobal),
+        reliquatIndividuel: 0,
+        plafondGlobal: enNombre(plafondGlobal),
+        consommeGlobal: enNombre(consommeGlobal),
+        reliquatGlobal: enNombre(reliquatGlobal),
+        tauxCouverture: bareme.tauxCouverture,
+        baremeApplique,
+      },
+      alertes: [{
+        type: 'danger',
+        message: `PLAFOND INDIVIDUEL ATTEINT — Ce bénéficiaire a épuisé son plafond annuel personnel (3 500 000 Ar) pour l'année ${fenetre.annee}.`,
       }],
     };
   }
@@ -378,11 +432,28 @@ export async function verifierPlafondAnnuel(opts: {
     consommationAnterieure: enNombre(consommeActe) ?? 0,
   });
 
+  // Bornage par le plafond annuel INDIVIDUEL (audit §12.4) : la prise en
+  // charge autorisée ne peut pas dépasser le reliquat individuel du
+  // bénéficiaire — remboursement effectif = min(prise en charge théorique,
+  // plafond acte restant, plafond individuel restant).
+  let partAssureur = calcul.priseEnChargeAutorisee;
+  let ticketModerateur = calcul.ticketModerateur;
+  if (reliquatIndividuelNum !== null && partAssureur !== null && partAssureur > reliquatIndividuelNum) {
+    partAssureur = reliquatIndividuelNum;
+    ticketModerateur = Math.max(0, montantDemande - reliquatIndividuelNum);
+    alertes.push({
+      type: 'danger',
+      message: `Le plafond annuel individuel borne la prise en charge à ${formaterAr(reliquatIndividuelNum)} (3 500 000 Ar/an par bénéficiaire).`,
+    });
+  }
+
   // montantCouvert (sémantique inchangée) = montant soumis au taux :
   // min(montant demandé, reliquat acte). La prise en charge effective de
   // l'assureur est `partAssureur` = prise en charge autorisée du service.
   const montantCouvert = minDecimal(montantDemande, reliquatActe) ?? new Decimal(0);
-  const autorise = inferieurOuEgal(montantDemande, reliquatActe) && inferieurA(consommeGlobal, plafondGlobal);
+  const autorise = inferieurOuEgal(montantDemande, reliquatActe)
+    && inferieurA(consommeGlobal, plafondGlobal)
+    && (!plafondIndividuelActif || inferieurA(consommeGlobal, PLAFOND_INDIVIDUEL_ANNUEL));
 
   return {
     autorise,
@@ -400,12 +471,15 @@ export async function verifierPlafondAnnuel(opts: {
       montantCouvert: enNombre(montantCouvert),
       // P2-04 : règle unifiée — le plafond borne la prise en charge APRÈS
       // taux ; le ticket modérateur = dépense − prise en charge autorisée.
-      partAssureur: calcul.priseEnChargeAutorisee,
-      partPatient: calcul.ticketModerateur,
-      ticketModerateur: calcul.ticketModerateur,
+      partAssureur,
+      partPatient: ticketModerateur,
+      ticketModerateur,
       depassementPlafond: calcul.depassementPlafond,
       priseEnChargeTheorique: calcul.priseEnChargeTheorique,
       partContractuelleAssure: calcul.partContractuelleAssure,
+      plafondIndividuel: plafondIndividuelActif ? enNombre(PLAFOND_INDIVIDUEL_ANNUEL) : null,
+      consommeIndividuel: plafondIndividuelActif ? enNombre(consommeGlobal) : null,
+      reliquatIndividuel: reliquatIndividuelNum,
       plafondGlobal: enNombre(plafondGlobal),
       consommeGlobal: enNombre(consommeGlobal),
       reliquatGlobal: enNombre(reliquatGlobal),

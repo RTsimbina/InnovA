@@ -6,6 +6,7 @@
 
 import { z } from "zod";
 import { ALL_SOUS_TYPES, PARENT_TYPES } from "@/lib/prestations";
+import { DOSSIER_STATUT_VALEURS } from "@/lib/statuts";
 
 // ─── Identifiants ───────────────────────────────────────────────────────────
 
@@ -213,18 +214,11 @@ export const dateOptionnelle = z.coerce.date().nullish();
 // Purge code mort : le mot-clé export est retiré des constantes ci-dessous
 // (listes d'énumération consommées uniquement par les schémas de ce module).
 
-const STATUTS_DOSSIER = [
-  "RECU",
-  "EN_ANALYSE",
-  "VALIDE",
-  // Workflow REÇU 2026-12 (Étape 4) — retours pour correction :
-  "RETOURNE_GESTIONNAIRE",
-  "RETOURNE_DIRECTEUR_MEDICAL",
-  "EN_COMPTABILITE",
-  "EN_PAIEMENT",
-  "PAYE",
-  "REJETE",
-] as const;
+// SOURCE UNIQUE (audit 2026-12) : la liste des statuts dossier DÉRIVE de
+// src/lib/statuts.ts (DOSSIER_STATUTS) — la validation Zod ne peut plus
+// diverger de la machine à états du circuit (les deux listes étaient
+// auparavant maintenues à la main en parallèle).
+const STATUTS_DOSSIER = DOSSIER_STATUT_VALEURS as [string, ...string[]];
 export const statutDossierSchema = z.enum(STATUTS_DOSSIER, {
   message: "Statut de dossier invalide",
 });

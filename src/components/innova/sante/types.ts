@@ -102,8 +102,10 @@ export interface ActesFiltres {
 /* ── Helpers de formatage et de présentation (partagés par la fiche,
       l'historique, les plafonds et le simulateur) ── */
 
-export function formatAr(n: number) {
-  return n.toLocaleString('fr-FR') + ' Ar';
+export function formatAr(n: number | string | null | undefined): string {
+  const v = typeof n === 'string' ? Number(n) : n;
+  if (v == null || typeof v !== 'number' || !Number.isFinite(v)) return '—';
+  return v.toLocaleString('fr-FR') + ' Ar';
 }
 
 export function formatPercent(n: number) {

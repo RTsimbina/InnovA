@@ -23,7 +23,9 @@ import {
 } from 'lucide-react';
 import { formatDate, statutLabel, statutColor } from '../format';
 import { cn } from '@/lib/utils';
-import { DOSSIER_STATUT_VALEURS, DOSSIER_TRANSITIONS } from '@/lib/statuts';
+import { DOSSIER_STATUT_VALEURS, DOSSIER_TRANSITIONS, roleAutoriseTransitionDossier } from '@/lib/statuts';
+import { useAuth } from '@/lib/auth-context';
+import { usePeutModifier } from '@/lib/permissions-context';
 import { categorieDossierUi } from './categorie-dossier';
 import { DialogAffectationSante, DialogRejet, DialogRetour } from './dialogs-decision';
 import type { DossierDetail } from './types';
@@ -51,15 +53,22 @@ export default function DossierHeader({
   onOngletChange,
   onStatutChange,
 }: DossierHeaderProps) {
-  // Cartographie §5 : l'UI ne propose que le statut courant et les
-  // transitions autorisées par la matrice du circuit cible — le serveur
-  // (PATCH /api/dossiers/[id]) refuse de toute façon les autres.
-  const statutsProposes = [dossier.statut, ...(DOSSIER_TRANSITIONS[dossier.statut] || [])];
+  // Cartographie §5 + audit 2026-12 §9/§14 : l'UI ne propose que le statut
+  // courant et les transitions autorisées pour le RÔLE connecté (matrice
+  // DOSSIER_ROLE_TRANSITIONS — même source que la garde serveur du PATCH) ;
+  // les comptes en CONSULTATION seule (Direction générale, supervision) n'ont
+  // pas de sélecteur du tout. Le serveur refuse de toute façon les autres.
+  const { role } = useAuth();
+  const peutModifier = usePeutModifier('dossiers');
+  const statutsProposes = [dossier.statut, ...(DOSSIER_TRANSITIONS[dossier.statut] || [])]
+    .filter((s) => STATUTS.includes(s))
+    .filter((s) => s === dossier.statut || roleAutoriseTransitionDossier(dossier.statut, s, role));
 
   // Workflow REÇU 2026-12 : dialog ouvert pour la décision en cours
-  // (rejet / retour) — null = aucune dialog, transitions simples directes.
+  // (rejet / retour / réorientation DCI) — null = aucune dialog, transitions
+  // simples directes.
   const [decisionOuverte, setDecisionOuverte] = useState<
-    'REJETE' | 'RETOURNE_GESTIONNAIRE' | 'RETOURNE_DIRECTEUR_MEDICAL' | 'EN_ANALYSE' | null
+    'REJETE' | 'RETOURNE_GESTIONNAIRE' | 'RETOURNE_DIRECTEUR_MEDICAL' | 'TRANSMIS_DCI_COMPTA' | 'EN_ANALYSE' | null
   >(null);
 
   const onglets: { key: OngletDossier; label: string; icon: typeof FileText }[] = [
@@ -115,39 +124,39 @@ export default function DossierHeader({
               )}
             </DialogDescription>
           </div>
-          <Select
-            value={dossier.statut}
-            onValueChange={(v) => {
-              if (v === dossier.statut) return;
-              // Décisions guidées : rejet (commentaire obligatoire) et
-              // retours (destinataire nommé + commentaire) passent par les
-              // dialogs — le serveur applique les mêmes gardes.
-              if (v === 'REJETE' || v === 'RETOURNE_GESTIONNAIRE' || v === 'RETOURNE_DIRECTEUR_MEDICAL') {
-                setDecisionOuverte(v);
-              } else if (v === 'EN_ANALYSE' && dossier.statut === 'RECU') {
-                // Transmission au contrôle médical : l'accueil NOMME le
-                // médecin-conseil (ou transmet à toute l'équipe) — le serveur
-                // applique les mêmes gardes (rôle + transition + compte actif).
-                setDecisionOuverte('EN_ANALYSE');
-              } else {
-                onStatutChange(v);
-              }
-            }}
-          >
-            <SelectTrigger className="h-9 w-40 text-xs" aria-label="Changer le statut du dossier">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {statutsProposes
-                .filter((s) => STATUTS.includes(s))
-                .map((s) => (
+          {peutModifier ? (
+            <Select
+              value={dossier.statut}
+              onValueChange={(v) => {
+                if (v === dossier.statut) return;
+                // Décisions guidées : rejet (commentaire obligatoire), retours
+                // et réorientation DCI (destinataire nommé + commentaire)
+                // passent par les dialogs — le serveur applique les mêmes gardes.
+                if (v === 'REJETE' || v === 'RETOURNE_GESTIONNAIRE' || v === 'RETOURNE_DIRECTEUR_MEDICAL' || v === 'TRANSMIS_DCI_COMPTA') {
+                  setDecisionOuverte(v);
+                } else if (v === 'EN_ANALYSE' && dossier.statut === 'RECU') {
+                  // Transmission au contrôle médical : l'accueil NOMME le
+                  // médecin-conseil (ou transmet à toute l'équipe) — le serveur
+                  // applique les mêmes gardes (rôle + transition + compte actif).
+                  setDecisionOuverte('EN_ANALYSE');
+                } else {
+                  onStatutChange(v);
+                }
+              }}
+            >
+              <SelectTrigger className="h-9 w-40 text-xs" aria-label="Changer le statut du dossier">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {statutsProposes.map((s) => (
                   <SelectItem key={s} value={s} className="text-xs">
                     {statutLabel(s)}
                     {s === dossier.statut ? ' (actuel)' : ''}
                   </SelectItem>
                 ))}
-            </SelectContent>
-          </Select>
+              </SelectContent>
+            </Select>
+          ) : null}
         </div>
       </DialogHeader>
 
@@ -169,13 +178,21 @@ export default function DossierHeader({
         }}
       />
       <DialogRetour
-        ouvert={decisionOuverte === 'RETOURNE_GESTIONNAIRE' || decisionOuverte === 'RETOURNE_DIRECTEUR_MEDICAL'}
-        cible={decisionOuverte === 'RETOURNE_DIRECTEUR_MEDICAL' ? 'RETOURNE_DIRECTEUR_MEDICAL' : 'RETOURNE_GESTIONNAIRE'}
+        ouvert={
+          decisionOuverte === 'RETOURNE_GESTIONNAIRE' ||
+          decisionOuverte === 'RETOURNE_DIRECTEUR_MEDICAL' ||
+          decisionOuverte === 'TRANSMIS_DCI_COMPTA'
+        }
+        cible={decisionOuverte === 'RETOURNE_DIRECTEUR_MEDICAL'
+          ? 'RETOURNE_DIRECTEUR_MEDICAL'
+          : decisionOuverte === 'TRANSMIS_DCI_COMPTA'
+          ? 'TRANSMIS_DCI_COMPTA'
+          : 'RETOURNE_GESTIONNAIRE'}
         onClose={() => setDecisionOuverte(null)}
         onConfirm={(destinataireId, motif) => {
           const cible = decisionOuverte;
           setDecisionOuverte(null);
-          if (cible && cible !== 'REJETE') {
+          if (cible && cible !== 'REJETE' && cible !== 'EN_ANALYSE') {
             onStatutChange(cible, { retourDestinataireId: destinataireId, retourMotif: motif });
           }
         }}

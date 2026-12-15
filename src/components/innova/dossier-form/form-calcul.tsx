@@ -29,6 +29,11 @@ export default function FormCalcul({ calculResult, calculLoading }: FormCalculPr
 
   if (!calculResult) return null;
 
+  // Jauge de consommation : division protégée (plafond absent/0 → ratio 0).
+  const plafondActeValeur = Number(calculResult.plafondAnnuel?.details.plafondActe ?? 0);
+  const consommeActeValeur = Number(calculResult.plafondAnnuel?.details.consommeActe ?? 0);
+  const ratioActe = plafondActeValeur > 0 ? consommeActeValeur / plafondActeValeur : 0;
+
   return (
     <Card className="border-brand-200 dark:border-brand-800 bg-gradient-to-br from-brand-50/80 to-teal-50/60 overflow-hidden">
       <div className="p-4 space-y-3">
@@ -39,7 +44,7 @@ export default function FormCalcul({ calculResult, calculLoading }: FormCalculPr
             <Sparkles className="size-3.5 text-amber-500" />
             <span>Calcul automatique</span>
           </div>
-          {calculResult.plafondAtteint && (
+          {calculResult.calcul.plafondAtteint && (
             <Badge variant="outline" className="border-amber-400 text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 gap-1">
               <AlertTriangle className="size-3" />
               Plafond atteint
@@ -47,11 +52,13 @@ export default function FormCalcul({ calculResult, calculLoading }: FormCalculPr
           )}
         </div>
 
-        {/* Barème info */}
+        {/* Barème info — structure réelle de l'API : bareme est un OBJET
+            (audit 2026-12 §13 : l'ancien rendu attendait bareme en chaîne à
+            la racine et crashait « Objects are not valid as a React child ») */}
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-brand-700 dark:text-brand-300/80">
-          <span><span className="font-medium text-brand-800 dark:text-brand-300">Barème :</span> {calculResult.bareme}</span>
-          <span><span className="font-medium text-brand-800 dark:text-brand-300">Taux de couverture :</span> {calculResult.tauxCouverture}%</span>
-          <span><span className="font-medium text-brand-800 dark:text-brand-300">Plafond :</span> {formatAr(calculResult.plafond)}</span>
+          <span><span className="font-medium text-brand-800 dark:text-brand-300">Barème :</span> {calculResult.bareme?.prestation ?? '—'}{calculResult.bareme?.version ? ` (v${calculResult.bareme.version})` : ''}</span>
+          <span><span className="font-medium text-brand-800 dark:text-brand-300">Taux de couverture :</span> {calculResult.bareme?.tauxCouverture ?? '—'}%</span>
+          <span><span className="font-medium text-brand-800 dark:text-brand-300">Plafond :</span> {formatAr(calculResult.bareme?.plafond)}</span>
         </div>
 
         {/* Plafond annuel : consommation et reliquat */}
@@ -87,21 +94,21 @@ export default function FormCalcul({ calculResult, calculLoading }: FormCalculPr
                 }`}>{formatAr(calculResult.plafondAnnuel.details.reliquatActe!)}</p>
               </div>
             </div>
-            {/* Jauge de consommation */}
+            {/* Jauge de consommation (division protégée par ratioActe) */}
             <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
               <div
                 className={`h-2 rounded-full transition-all ${
-                  (calculResult.plafondAnnuel.details.consommeActe! / calculResult.plafondAnnuel.details.plafondActe!) >= 1
+                  ratioActe >= 1
                     ? 'bg-red-500'
-                    : (calculResult.plafondAnnuel.details.consommeActe! / calculResult.plafondAnnuel.details.plafondActe!) >= 0.7
+                    : ratioActe >= 0.7
                       ? 'bg-amber-500'
                       : 'bg-info-500'
                 }`}
-                style={{ width: `${Math.min(100, (calculResult.plafondAnnuel.details.consommeActe! / calculResult.plafondAnnuel.details.plafondActe!) * 100)}%` }}
+                style={{ width: `${Math.min(100, ratioActe * 100)}%` }}
               />
             </div>
             <p className="text-xs text-muted-foreground text-center">
-              {((calculResult.plafondAnnuel.details.consommeActe! / calculResult.plafondAnnuel.details.plafondActe!) * 100).toFixed(1)}% consommé
+              {(ratioActe * 100).toFixed(1)}% consommé
               {calculResult.plafondAnnuel.details.nbActesIdentiques !== undefined && calculResult.plafondAnnuel.details.nbActesIdentiques > 0 && (
                 <> · {calculResult.plafondAnnuel.details.nbActesIdentiques} acte(s) cette année</>
               )}

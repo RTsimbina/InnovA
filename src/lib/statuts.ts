@@ -70,6 +70,18 @@ export const DOSSIER_STATUTS: StatutConfig[] = [
     hex: '#f97316',
   },
   {
+    // Réorientation Comptabilité → DCI (audit 2026-12-15, cahier §6.2) : la
+    // comptabilité transmet le dossier à la DCI — destinataire nommé (directeur
+    // médical SANTE ou gestionnaire de portefeuille TECHNIQUE) + commentaire
+    // obligatoire. Le transmetteur perd l'écriture dès la transmission ; le
+    // destinataire du retour récupère les droits de traitement (garde serveur).
+    // Distinct de EN_PAIEMENT (pas un paiement) et de REJETE (pas une clôture).
+    valeur: 'TRANSMIS_DCI_COMPTA',
+    label: 'Transmis à la DCI par la Comptabilité',
+    badge: 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800',
+    hex: '#6366f1',
+  },
+  {
     valeur: 'EN_PAIEMENT',
     label: 'En paiement',
     badge: 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800',
@@ -103,8 +115,13 @@ export const DOSSIER_STATUT_VALEURS: string[] = DOSSIER_STATUTS.map((s) => s.val
  *   PAYE            COMPTABILITÉ (règlement confirmé : preuve comptable obligatoire)
  *   REJETE          exclusion médicale TOTALE (SANTE) ou rejet administratif (ACCUEIL, à réception)
  *
- * SUPPRESSIONS par rapport à l'ancien circuit : EN_COMPTABILITE→REJETE et
- * EN_PAIEMENT→REJETE — la comptabilité ne « rejette » pas un dossier.
+ * RÉINTRODUCTIONS par le cahier des charges audit 2026-12 (§6.3) :
+ *   EN_COMPTABILITE→REJETE et EN_PAIEMENT→REJETE — la comptabilité peut
+ *   rejeter un dossier, avec MOTIF OBLIGATOIRE (garde serveur dans le PATCH ;
+ *   notification REJET au créateur et au collaborateur technique).
+ * AJOUTS du même cahier (§6.2) : EN_COMPTABILITE→TRANSMIS_DCI_COMPTA
+ *   (réorientation vers la DCI, destinataire nommé + commentaire obligatoire)
+ *   et les trois issues de la DCI (EN_ANALYSE / VALIDE / REJETE).
  * VALIDE→REJETE est RÉINTRODUIT (workflow REÇU 2026-12, Étape 4 Option D) :
  * le responsable du service TECHNIQUE peut rejeter définitivement un dossier
  * validé médicalement, avec MOTIF OBLIGATOIRE (garde serveur dans le PATCH).
@@ -118,8 +135,9 @@ export const DOSSIER_TRANSITIONS: Record<string, string[]> = {
   VALIDE: ['EN_COMPTABILITE', 'RETOURNE_GESTIONNAIRE', 'RETOURNE_DIRECTEUR_MEDICAL', 'REJETE'],
   RETOURNE_GESTIONNAIRE: ['VALIDE'],
   RETOURNE_DIRECTEUR_MEDICAL: ['EN_ANALYSE', 'VALIDE'],
-  EN_COMPTABILITE: ['EN_PAIEMENT'],
-  EN_PAIEMENT: ['PAYE'],
+  EN_COMPTABILITE: ['EN_PAIEMENT', 'TRANSMIS_DCI_COMPTA', 'REJETE'],
+  TRANSMIS_DCI_COMPTA: ['EN_ANALYSE', 'VALIDE', 'REJETE'],
+  EN_PAIEMENT: ['PAYE', 'REJETE'],
   PAYE: [],
   REJETE: [],
 };
@@ -163,6 +181,22 @@ export const DOSSIER_ROLE_TRANSITIONS: Record<string, string[]> = {
   // EN_PAIEMENT : rapprochement ISA × Comptabilité conforme obligatoire
   // (garde serveur dans le PATCH — RAPPROCHEMENT_REQUIS).
   EN_COMPTABILITE_EN_PAIEMENT: ['ADMINISTRATEUR', 'COMPTABILITE'],
+  // ─── Audit 2026-12-15 — décisions Comptabilité (§6.1-6.3) ────────────────
+  // Réorientation vers la DCI : destinataire nommé (directeur médical SANTE
+  // ou gestionnaire de portefeuille TECHNIQUE) + commentaire obligatoire
+  // (garde serveur dans le PATCH) — notification du destinataire ; la
+  // comptabilité transmettrice perd ensuite l'écriture (verrou serveur).
+  EN_COMPTABILITE_TRANSMIS_DCI_COMPTA: ['ADMINISTRATEUR', 'COMPTABILITE'],
+  // Rejet par la comptabilité : motif obligatoire (≥ 10 caractères, garde
+  // serveur) — réintroduit par le cahier des charges audit 2026-12 §6.3.
+  EN_COMPTABILITE_REJETE: ['ADMINISTRATEUR', 'COMPTABILITE'],
+  EN_PAIEMENT_REJETE: ['ADMINISTRATEUR', 'COMPTABILITE'],
+  // Traitement de la réorientation par la DCI : le directeur médical (SANTE)
+  // remet le dossier en analyse médicale ; le gestionnaire de portefeuille
+  // (TECHNIQUE / R2 portée TECHNIQUE) le valide pour le circuit technique.
+  TRANSMIS_DCI_COMPTA_EN_ANALYSE: ['ADMINISTRATEUR', 'SANTE'],
+  TRANSMIS_DCI_COMPTA_VALIDE: ['ADMINISTRATEUR', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
+  TRANSMIS_DCI_COMPTA_REJETE: ['ADMINISTRATEUR', 'SANTE', 'TECHNIQUE'],
   // PAYE : preuve comptable obligatoire (montant + date + référence de
   // paiement — garde serveur PREUVE_PAIEMENT_REQUISE).
   EN_PAIEMENT_PAYE: ['ADMINISTRATEUR', 'COMPTABILITE'],

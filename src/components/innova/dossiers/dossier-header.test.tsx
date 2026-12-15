@@ -12,6 +12,19 @@ import { Dialog } from '@/components/ui/dialog';
 import DossierHeader from './dossier-header';
 import type { DossierDetail } from './types';
 
+// Rôle connecté mocké (audit 2026-12 §14 : le sélecteur de statut est filtré
+// par la matrice DOSSIER_ROLE_TRANSITIONS + le niveau du module « dossiers »).
+const roleMock = vi.hoisted(() => ({ courant: 'ADMINISTRATEUR' as string | null }));
+const niveauMock = vi.hoisted(() => ({ dossiers: 'MODIFICATION' as string }));
+
+vi.mock('@/lib/auth-context', () => ({
+  useAuth: () => ({ role: roleMock.courant, user: null, isAuthenticated: true, isLoading: false, hasRole: () => false, roleLabel: '' }),
+}));
+vi.mock('@/lib/permissions-context', () => ({
+  usePeutModifier: () => ['MODIFICATION', 'ADMINISTRATION'].includes(niveauMock.dossiers),
+  useNiveauVue: () => niveauMock.dossiers,
+}));
+
 // Radix Select en jsdom : les APIs de capture de pointeur n'existent pas.
 beforeAll(() => {
   Element.prototype.hasPointerCapture = () => false;
@@ -92,7 +105,7 @@ describe('DossierHeader — badge catégorie TP/RD', () => {
   });
 });
 
-describe('DossierHeader — sélecteur de statut aligné sur le circuit', () => {
+describe('DossierHeader — sélecteur de statut aligné sur le circuit + verrou par rôle', () => {
   it('depuis RECU, propose seulement : statut actuel, En analyse, Rejeté', async () => {
     const user = userEvent.setup();
     rendreHeader(dossierMinimal({ statut: 'RECU' }));
@@ -111,6 +124,27 @@ describe('DossierHeader — sélecteur de statut aligné sur le circuit', () => 
     await user.click(screen.getByRole('combobox', { name: 'Changer le statut du dossier' }));
     expect(await screen.findByRole('option', { name: 'Payé (actuel)' })).toBeInTheDocument();
     expect(screen.getAllByRole('option')).toHaveLength(1);
+  });
+
+  it('audit §14 — rôle TECHNIQUE depuis RECU : aucune transition de décision médicale proposée', async () => {
+    const user = userEvent.setup();
+    roleMock.courant = 'TECHNIQUE';
+    rendreHeader(dossierMinimal({ statut: 'RECU' }));
+    await user.click(screen.getByRole('combobox', { name: 'Changer le statut du dossier' }));
+    expect(await screen.findByRole('option', { name: 'Reçu (actuel)' })).toBeInTheDocument();
+    // RECU → EN_ANALYSE (accueil) et RECU → REJETE (accueil) : interdits au technique
+    expect(screen.queryByRole('option', { name: 'En analyse' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Rejeté' })).not.toBeInTheDocument();
+    roleMock.courant = 'ADMINISTRATEUR';
+  });
+
+  it('audit §14 — CONSULTATION seule (DG) : pas de sélecteur de statut du tout', () => {
+    roleMock.courant = 'DIRECTION_GENERALE';
+    niveauMock.dossiers = 'CONSULTATION';
+    rendreHeader(dossierMinimal({ statut: 'RECU' }));
+    expect(screen.queryByRole('combobox', { name: 'Changer le statut du dossier' })).not.toBeInTheDocument();
+    roleMock.courant = 'ADMINISTRATEUR';
+    niveauMock.dossiers = 'MODIFICATION';
   });
 });
 

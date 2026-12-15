@@ -100,7 +100,16 @@ export function useDossierForm({ onSuccess, defaultCategorie }: UseDossierFormOp
         return;
       }
       const data = await res.json();
-      setCalculResult(data);
+      // Normalisation défensive (audit 2026-12 §13) : la carte n'est rendue
+      // que si la réponse porte bien un barème ET un calcul exploitables —
+      // une réponse d'erreur métier (ex : barème introuvable) est journalisée
+      // au lieu d'être silencieusement jetée, sans jamais casser le rendu.
+      if (data && typeof data === 'object' && 'bareme' in data && 'calcul' in data) {
+        setCalculResult(data as CalculResult);
+      } else {
+        if (data?.erreur) console.warn('[FORM] calcul barème refusé :', data.erreur);
+        setCalculResult(null);
+      }
     } catch {
       setCalculResult(null);
     } finally {

@@ -214,7 +214,11 @@ describe('Permissions serveur par rôle de démonstration', () => {
     expect(perm('/api/reporting', 'GET', r)).toBe(false);
     expect(perm('/api/appels-fonds', 'POST', r)).toBe(false);
     expect(perm('/api/comptabilite/import-suivi', 'POST', r)).toBe(false);
-    expect(perm('/api/upload', 'POST', r)).toBe(false);
+    // Audit 2026-12 : le médecin-conseil (SANTE) peut déposer ses PROPREES
+    // pièces (réponse/décision DIC — /api/dic/.../reponse accepte des
+    // justificatifs envoyés via /api/upload) — l'upload n'est pas une route
+    // financière ; le périmètre est contrôlé par la route (dossier cible).
+    expect(perm('/api/upload', 'POST', r)).toBe(true);
     expect(perm('/api/utilisateurs', 'GET', r)).toBe(false);
   });
 
