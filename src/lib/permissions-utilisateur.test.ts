@@ -8,8 +8,8 @@
  *    PRÉCISÉMENT pour permettre l'extension par surcharge (cahier §2 : « gérer
  *    selon les permissions accordées ») ; la matrice refuse par défaut.
  * 2. readOnly DG : GET/HEAD autorisés, écritures refusées au Edge.
- * 3. Défauts par rôle = tables du cahier (DG consultation, pare-feu financier
- *    SANTE intact, modules de service).
+ * 3. Défauts par rôle = « Matrice des accès par défaut » du 14/12/2026
+ *    (DG ≡ R2, pare-feu financier SANTE intact, portail/permissions ADMIN-seul).
  * 4. Exclusions de matrice : portails externes, espaces personnels, infra.
  */
 
@@ -89,7 +89,7 @@ describe('modules permissionnables', () => {
 describe('vueDeRoute — hors matrice', () => {
   it('les portails externes, espaces personnels et infra ne sont PAS évalués', () => {
     for (const route of [
-      '/api/portail-client', '/api/portail-client/export',
+      '/api/portail', '/api/portail-client', '/api/portail-client/export',
       '/api/portail-prestataire', '/api/portail-prestataire/actes',
       '/api/profil', '/api/profil/changer-mot-de-passe',
       '/api/kpi/ma-performance', '/api/mail/send', '/api/mail/process',
@@ -123,7 +123,7 @@ describe('vueDeRoute — mapping route → module', () => {
     ['/api/entreprise-contacts', 'societes'], ['/api/sante/actes-assure', 'sante'],
     ['/api/controle-medical', 'sante'], ['/api/kpi/objectifs', 'kpi-collaborateurs'],
     ['/api/kpi/performance', 'kpi-collaborateurs'], ['/api/ia', 'ia'],
-    ['/api/assistant', 'chat'], ['/api/aide', 'aide'], ['/api/portail', 'portail'],
+    ['/api/assistant', 'chat'], ['/api/aide', 'aide'],
     ['/api/utilisateurs', 'utilisateurs'], ['/api/historique-parametres', 'journal'],
     ['/api/bot-status', 'configuration'], ['/api/email-config', 'configuration'],
   ];
@@ -185,12 +185,14 @@ describe('INVARIANT — aucun compte existant ne perd l\u2019accès à une API o
 
   it('les extensions par surcharge documentées sont /api/utilisateurs et /api/aide', () => {
     expect([...EXTENSIONS_PAR_SURCHARGE].sort()).toEqual(['/api/aide', '/api/utilisateurs']);
-    // Baseline Edge : la DG passe (prévue pour la surcharge), mais le défaut
-    // CONSULTATION refuse l\u2019écriture tant que l\u2019admin n\u2019a rien accordé.
+    // Utilisateurs : baseline Edge élargie à la DG (écritures passables) —
+    // depuis la matrice du 14/12/2026 le défaut DG est MODIFICATION : les
+    // écritures sont réelles par défaut, restreignables par surcharge
+    // (AUCUN / CONSULTATION) de l\u2019Administrateur système.
     expect(matchPermission('/api/utilisateurs', 'POST', 'DIRECTION_GENERALE').allowed).toBe(true);
     expect(niveauRequis('/api/utilisateurs', 'POST')).toBe('MODIFICATION');
     expect(ORDRE_NIVEAU[niveauDefautRole('DIRECTION_GENERALE', 'utilisateurs')])
-      .toBeLessThan(ORDRE_NIVEAU.MODIFICATION);
+      .toBe(ORDRE_NIVEAU.MODIFICATION);
     // Aide : DG en MODIFICATION par défaut (§2 — guides éditables), rôles de
     // service en CONSULTATION (refus par défaut, extension par surcharge).
     expect(matchPermission('/api/aide', 'POST', 'DIRECTION_GENERALE').allowed).toBe(true);
@@ -250,50 +252,137 @@ describe('readOnly DIRECTION_GENERALE — consultation globale, écritures refus
   });
 });
 
-// ─── Défauts par rôle — tables du cahier des charges ─────────────────────────
+// ─── Défauts par rôle — « Matrice des accès par défaut » du 14/12/2026 ──────
 
-describe('défauts par rôle', () => {
-  it('DG : consultation transversale, aide éditable, bots/portail exclus', () => {
-    for (const vue of ['direction', 'dossiers', 'import', 'technique', 'comptabilite', 'reporting', 'assures', 'prestataires', 'societes', 'sante', 'utilisateurs', 'journal', 'kpi-collaborateurs', 'ia', 'chat']) {
-      expect(niveauDefautRole('DIRECTION_GENERALE', vue)).toBe('CONSULTATION');
-    }
-    expect(niveauDefautRole('DIRECTION_GENERALE', 'aide')).toBe('MODIFICATION');
-    for (const vue of ['configuration', 'portail', 'permissions']) {
-      expect(niveauDefautRole('DIRECTION_GENERALE', vue)).toBe('AUCUN');
+/**
+ * La matrice de référence, LITTÉRALE : chaque rôle × module est verrouillé
+ * contre toute dérive silencieuse (7 rôles × 19 modules). Source :
+ * « Matrice des accès par défaut — InnovA » du 14/12/2026
+ * (— → AUCUN, C → CONSULTATION, M → MODIFICATION, ADM → ADMINISTRATION).
+ */
+const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
+  ADMINISTRATEUR: {
+    direction: 'ADMINISTRATION', dossiers: 'ADMINISTRATION', import: 'ADMINISTRATION',
+    technique: 'ADMINISTRATION', comptabilite: 'ADMINISTRATION', reporting: 'ADMINISTRATION',
+    assures: 'ADMINISTRATION', prestataires: 'ADMINISTRATION', societes: 'ADMINISTRATION',
+    sante: 'ADMINISTRATION', utilisateurs: 'ADMINISTRATION', permissions: 'ADMINISTRATION',
+    configuration: 'ADMINISTRATION', journal: 'ADMINISTRATION',
+    'kpi-collaborateurs': 'ADMINISTRATION', ia: 'ADMINISTRATION', chat: 'ADMINISTRATION',
+    portail: 'ADMINISTRATION', aide: 'ADMINISTRATION',
+  },
+  DIRECTION_GENERALE: {
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
+    technique: 'MODIFICATION', comptabilite: 'MODIFICATION', reporting: 'CONSULTATION',
+    assures: 'MODIFICATION', prestataires: 'MODIFICATION', societes: 'MODIFICATION',
+    sante: 'MODIFICATION', utilisateurs: 'MODIFICATION', permissions: 'AUCUN',
+    configuration: 'MODIFICATION', journal: 'MODIFICATION',
+    'kpi-collaborateurs': 'MODIFICATION', ia: 'CONSULTATION', chat: 'CONSULTATION',
+    portail: 'AUCUN', aide: 'MODIFICATION',
+  },
+  RESPONSABLE_SERVICE: {
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
+    technique: 'MODIFICATION', comptabilite: 'MODIFICATION', reporting: 'CONSULTATION',
+    assures: 'MODIFICATION', prestataires: 'MODIFICATION', societes: 'MODIFICATION',
+    sante: 'MODIFICATION', utilisateurs: 'MODIFICATION', permissions: 'AUCUN',
+    configuration: 'MODIFICATION', journal: 'MODIFICATION',
+    'kpi-collaborateurs': 'MODIFICATION', ia: 'CONSULTATION', chat: 'CONSULTATION',
+    portail: 'AUCUN', aide: 'MODIFICATION',
+  },
+  ACCUEIL: {
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
+    technique: 'CONSULTATION', comptabilite: 'AUCUN', reporting: 'AUCUN',
+    assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'MODIFICATION',
+    sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
+    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'MODIFICATION',
+    ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
+  },
+  TECHNIQUE: {
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
+    technique: 'MODIFICATION', comptabilite: 'CONSULTATION', reporting: 'AUCUN',
+    assures: 'MODIFICATION', prestataires: 'MODIFICATION', societes: 'MODIFICATION',
+    sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
+    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'MODIFICATION',
+    ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
+  },
+  COMPTABILITE: {
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
+    technique: 'CONSULTATION', comptabilite: 'MODIFICATION', reporting: 'MODIFICATION',
+    assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'MODIFICATION',
+    sante: 'CONSULTATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
+    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'MODIFICATION',
+    ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
+  },
+  SANTE: {
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
+    technique: 'CONSULTATION', comptabilite: 'AUCUN', reporting: 'AUCUN',
+    assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'CONSULTATION',
+    sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
+    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'MODIFICATION',
+    ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
+  },
+};
+
+describe('défauts par rôle — matrice du 14/12/2026', () => {
+  it('chaque rôle porte EXACTEMENT la colonne de la matrice (19 modules)', () => {
+    for (const role of INTERNES) {
+      for (const m of MODULES_PERMISSIONNABLES) {
+        expect(niveauDefautRole(role, m.key)).toBe(MATRICE_14_12_2026[role][m.key]);
+      }
     }
   });
 
-  it('profils de service : administration de leur module, consultation du circuit', () => {
-    expect(niveauDefautRole('ACCUEIL', 'import')).toBe('MODIFICATION');
-    expect(niveauDefautRole('TECHNIQUE', 'technique')).toBe('MODIFICATION');
-    expect(niveauDefautRole('TECHNIQUE', 'dossiers')).toBe('MODIFICATION');
-    expect(niveauDefautRole('TECHNIQUE', 'comptabilite')).toBe('CONSULTATION');
-    expect(niveauDefautRole('COMPTABILITE', 'comptabilite')).toBe('MODIFICATION');
-    expect(niveauDefautRole('COMPTABILITE', 'dossiers')).toBe('MODIFICATION');
-    expect(niveauDefautRole('COMPTABILITE', 'technique')).toBe('CONSULTATION');
-    expect(niveauDefautRole('ACCUEIL', 'technique')).toBe('CONSULTATION');
-    // Tableau de bord (« propre à chaque utilisateur ») : Accueil n'a aucun
-    // consommateur de /api/kpis — AUCUN ; Technique et Comptabilité gardent
-    // la CONSULTATION (la route ne renvoie à ces rôles que LEUR section,
-    // scopage serveur — les agrégats stratégiques DG restent ADMIN/DG).
-    expect(niveauDefautRole('ACCUEIL', 'direction')).toBe('AUCUN');
+  it('Direction Générale et Responsable de service sont identiques', () => {
+    for (const m of MODULES_PERMISSIONNABLES) {
+      expect(niveauDefautRole('RESPONSABLE_SERVICE', m.key))
+        .toBe(niveauDefautRole('DIRECTION_GENERALE', m.key));
+    }
+  });
+
+  it('permissions et portail : réservés à l\u2019Administrateur système', () => {
+    for (const role of INTERNES.slice(1)) {
+      expect(niveauDefautRole(role, 'permissions')).toBe('AUCUN');
+      expect(niveauDefautRole(role, 'portail')).toBe('AUCUN');
+    }
+  });
+
+  it('ia, chat et direction : CONSULTATION pour tous les rôles non-ADMIN', () => {
+    for (const role of INTERNES.slice(1)) {
+      for (const vue of ['ia', 'chat', 'direction']) {
+        expect(niveauDefautRole(role, vue)).toBe('CONSULTATION');
+      }
+    }
+  });
+
+  it('kpi-collaborateurs : MODIFICATION pour tous les rôles non-ADMIN (ADM pour l\u2019ADMIN)', () => {
+    for (const role of INTERNES.slice(1)) {
+      expect(niveauDefautRole(role, 'kpi-collaborateurs')).toBe('MODIFICATION');
+    }
+    expect(niveauDefautRole('ADMINISTRATEUR', 'kpi-collaborateurs')).toBe('ADMINISTRATION');
+  });
+
+  it('pare-feu financier SANTE : comptabilite / reporting restent AUCUN', () => {
+    expect(niveauDefautRole('SANTE', 'comptabilite')).toBe('AUCUN');
+    expect(niveauDefautRole('SANTE', 'reporting')).toBe('AUCUN');
+    expect(matchPermission('/api/reporting', 'GET', 'SANTE').allowed).toBe(false);
+    expect(matchPermission('/api/kpis', 'GET', 'SANTE').allowed).toBe(false);
+    expect(matchPermission('/api/comptabilite/rapprochement', 'GET', 'SANTE').allowed).toBe(false);
+  });
+
+  it('cellules plus larges que le pare-feu : visibilité de menu seulement', () => {
+    // direction pour ACCUEIL/SANTE : /api/kpis reste refusé par le Edge —
+    // la cellule C de la matrice se traduit en visibilité de menu.
+    expect(niveauDefautRole('ACCUEIL', 'direction')).toBe('CONSULTATION');
+    expect(niveauDefautRole('SANTE', 'direction')).toBe('CONSULTATION');
     expect(matchPermission('/api/kpis', 'GET', 'ACCUEIL').allowed).toBe(false);
-    expect(niveauDefautRole('TECHNIQUE', 'direction')).toBe('CONSULTATION');
-    expect(niveauDefautRole('COMPTABILITE', 'direction')).toBe('CONSULTATION');
-  });
-
-  it('SANTE : module santé + circuit, JAMAIS la finance', () => {
-    expect(niveauDefautRole('SANTE', 'sante')).toBe('MODIFICATION');
-    expect(niveauDefautRole('SANTE', 'dossiers')).toBe('MODIFICATION');
-    for (const vue of ['direction', 'comptabilite', 'reporting', 'import', 'utilisateurs', 'configuration', 'journal']) {
-      expect(niveauDefautRole('SANTE', vue)).toBe('AUCUN');
-    }
-  });
-
-  it('RESPONSABLE_SERVICE : KPI portée service + aide', () => {
-    expect(niveauDefautRole('RESPONSABLE_SERVICE', 'kpi-collaborateurs')).toBe('CONSULTATION');
-    expect(niveauDefautRole('RESPONSABLE_SERVICE', 'aide')).toBe('CONSULTATION');
-    expect(niveauDefautRole('RESPONSABLE_SERVICE', 'comptabilite')).toBe('AUCUN');
+    expect(matchPermission('/api/kpis', 'GET', 'SANTE').allowed).toBe(false);
+    // configuration pour DG/R2 : les routes bots/email restent ADMIN-seul.
+    expect(niveauDefautRole('DIRECTION_GENERALE', 'configuration')).toBe('MODIFICATION');
+    expect(matchPermission('/api/bot-status', 'GET', 'DIRECTION_GENERALE').allowed).toBe(false);
+    expect(matchPermission('/api/email-config', 'GET', 'RESPONSABLE_SERVICE').allowed).toBe(false);
+    // portail : module hors matrice API (moteur de recherche partagé du
+    // chatbot), menu gouverné par la matrice (ADMIN-seul par défaut).
+    expect(vueDeRoute('/api/portail')).toBeNull();
+    expect(matchPermission('/api/portail', 'GET', 'ACCUEIL').allowed).toBe(true);
   });
 
   it('tout niveau par défaut appartient au référentiel des 4 niveaux', () => {

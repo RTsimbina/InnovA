@@ -85,8 +85,14 @@ export function estModulePermissionnable(key: string): boolean {
 // Une surcharge ne peut JAMAIS accorder plus que ce que le pare-feu Edge
 // (api-permissions) laisse passer pour le rôle : l'éditeur désactive les
 // niveaux au-dessus du plafond avec un explicite « hors périmètre du rôle ».
-// Aucun module sans API n'est plafonné au-delà de MODIFICATION (l'effet est
-// alors la visibilité du menu — ex. Aide & Prise en main).
+// Depuis la matrice du 14/12/2026, plafond = MAX(défaut de rôle, capacité
+// d'écriture Edge) : un plafond reste toujours ≥ au défaut hérité (l'éditeur
+// ne présente jamais l'héritage comme « hors périmètre »). Les cellules où
+// la matrice est plus large que le pare-feu se traduisent en visibilité de
+// menu — toute écriture reste jugée par le pare-feu Edge (aucune surcharge
+// ne contourne les règles de sécurité). Aucun module sans API n'est plafonné
+// au-delà de MODIFICATION (l'effet est alors la visibilité du menu — ex.
+// Aide & Prise en main).
 
 const C: NiveauPermission = 'CONSULTATION';
 const MOD: NiveauPermission = 'MODIFICATION';
@@ -94,19 +100,28 @@ const MOD: NiveauPermission = 'MODIFICATION';
 export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> = {
   ADMINISTRATEUR: {}, // vide = ADMINISTRATION partout (branche par défaut)
   DIRECTION_GENERALE: {
-    direction: C, dossiers: C, import: C, technique: C, comptabilite: C,
-    reporting: C, assures: C, prestataires: C, societes: C, sante: C,
-    journal: C, 'kpi-collaborateurs': C, ia: C, chat: C,
-    utilisateurs: 'ADMINISTRATION', // baseline Edge complète (écritures possibles sur surcharge)
+    direction: C, dossiers: MOD, import: MOD, technique: MOD, comptabilite: MOD,
+    reporting: C, assures: MOD, prestataires: MOD, societes: MOD, sante: MOD,
+    utilisateurs: 'ADMINISTRATION', // baseline Edge complète (écritures réelles)
+    journal: MOD, 'kpi-collaborateurs': MOD, ia: C, chat: C,
     aide: MOD,
-    permissions: 'AUCUN', configuration: 'AUCUN', portail: 'AUCUN',
+    permissions: 'AUCUN', configuration: MOD, portail: 'AUCUN',
   },
+  // R2 = DG dans la matrice du 14/12/2026 — plafonds identiques, sauf
+  // utilisateurs (le pare-feu Edge refuse R2 sur /api/utilisateurs : M =
+  // visibilité de menu uniquement).
   RESPONSABLE_SERVICE: {
-    'kpi-collaborateurs': C, aide: MOD,
+    direction: C, dossiers: MOD, import: MOD, technique: MOD, comptabilite: MOD,
+    reporting: C, assures: MOD, prestataires: MOD, societes: MOD, sante: MOD,
+    utilisateurs: MOD,
+    journal: MOD, 'kpi-collaborateurs': MOD, ia: C, chat: C,
+    aide: MOD,
+    permissions: 'AUCUN', configuration: MOD, portail: 'AUCUN',
   },
   ACCUEIL: {
     import: MOD, dossiers: MOD, societes: MOD, sante: MOD,
     direction: C, technique: C, assures: C, prestataires: C,
+    'kpi-collaborateurs': MOD,
     portail: C, ia: C, chat: C, aide: MOD,
     comptabilite: 'AUCUN', reporting: 'AUCUN', utilisateurs: 'AUCUN',
     permissions: 'AUCUN', configuration: 'AUCUN', journal: 'AUCUN',
@@ -114,30 +129,36 @@ export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>>
   TECHNIQUE: {
     technique: MOD, dossiers: MOD, assures: MOD, prestataires: MOD,
     societes: MOD, sante: MOD,
-    direction: C, comptabilite: C, portail: C, ia: C, chat: C, aide: MOD,
-    import: 'AUCUN', reporting: 'AUCUN', utilisateurs: 'AUCUN',
+    direction: C, comptabilite: C, import: C, 'kpi-collaborateurs': MOD,
+    portail: C, ia: C, chat: C, aide: MOD,
+    reporting: 'AUCUN', utilisateurs: 'AUCUN',
     permissions: 'AUCUN', configuration: 'AUCUN', journal: 'AUCUN',
   },
   COMPTABILITE: {
     comptabilite: MOD, reporting: MOD, dossiers: MOD, societes: MOD,
-    direction: C, technique: C, assures: C, prestataires: C, sante: C,
+    direction: C, technique: C, import: C, assures: C, prestataires: C, sante: C,
+    'kpi-collaborateurs': MOD,
     portail: C, ia: C, chat: C, aide: MOD,
-    import: 'AUCUN', utilisateurs: 'AUCUN', permissions: 'AUCUN',
+    utilisateurs: 'AUCUN', permissions: 'AUCUN',
     configuration: 'AUCUN', journal: 'AUCUN',
   },
   SANTE: {
     sante: MOD, dossiers: MOD,
     assures: C, prestataires: C, societes: C, technique: C,
+    direction: C, import: C, 'kpi-collaborateurs': MOD,
     portail: C, ia: C, chat: C, aide: MOD,
-    direction: 'AUCUN', import: 'AUCUN', comptabilite: 'AUCUN',
+    comptabilite: 'AUCUN',
     reporting: 'AUCUN', utilisateurs: 'AUCUN', permissions: 'AUCUN',
     configuration: 'AUCUN', journal: 'AUCUN',
   },
 };
 
 /**
- * Plafond EFFECTIF d'un rôle sur un module : niveau maximal que le pare-feu
- * Edge autorisera, même si une surcharge plus haute est enregistrée.
+ * Plafond EFFECTIF d'un rôle sur un module : niveau maximal proposable en
+ * surcharge — max(défaut de rôle — matrice du 14/12/2026, capacité d'écriture
+ * Edge). Une surcharge plus haute que le plafond est refusée par l'API même
+ * si elle était enregistrée ; une surcharge sous le plafond ne contourne
+ * JAMAIS le pare-feu Edge, qui reste la limite haute d'exécution.
  * Rôles inconnus / non listés → AUCUN (fail-closed).
  */
 export function plafondRole(role: string, vue: string): NiveauPermission {

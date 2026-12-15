@@ -3,12 +3,16 @@
  * ────────────────────────────────────────────────────────────────────────────
  * Formalisation des DEUX NIVEAUX D'ADMINISTRATION (cahier des charges) :
  *   - ADMINISTRATEUR : administration technique et fonctionnelle globale ;
- *   - DIRECTION_GENERALE : vision transversale en consultation (+ aide éditable).
+ *   - DIRECTION_GENERALE : vision transversale (+ aide éditable).
+ *
+ * DEFAUTS_PAR_ROLE matérialise la « Matrice des accès par défaut — InnovA »
+ * du 14/12/2026 : 7 rôles internes × 19 modules, tables EXPLICITES ET
+ * COMPLÈTES. En l'absence de surcharge individuelle, un compte hérite du
+ * niveau posé pour son rôle (niveauDefautRole).
  *
  * Chaque utilisateur interne peut recevoir, module par module, un NIVEAU :
  *   AUCUN (vue masquée) < CONSULTATION < MODIFICATION < ADMINISTRATION.
- * Absence de surcharge = héritage du RÔLE (niveauDefautRole) : aucun
- * changement de comportement pour les comptes existants.
+ * Absence de surcharge = héritage du RÔLE (niveauDefautRole).
  *
  * APPLICATION SERVEUR (règle 5 du cahier) : la couche est branchée dans
  * src/lib/authorize.ts (routes qui appellent checkAuth) — le middleware Edge
@@ -31,24 +35,32 @@ import { ORDRE_NIVEAU, niveauAuMoins } from './modules-permissionnables';
 export type { NiveauPermission };
 
 // ─── Défauts par rôle (héritage) ─────────────────────────────────────────────
-// TABLE DE VÉRITÉ dérivée du cahier des charges ET de la baseline Edge
-// (API_PERMISSIONS) : un défaut ne peut JAMAIS être INFÉRIEUR à ce que la
-// baseline autorise pour ce rôle sur ce module (invariant testé dans
-// permissions-utilisateur.test.ts — sinon un compte existant perdrait
-// l'accès à une API qui lui est ouverte aujourd'hui).
+// TABLE DE VÉRITÉ = « Matrice des accès par défaut — InnovA » du 14/12/2026 :
+// 7 rôles internes × 19 modules, tables EXPLICITES ET COMPLÈTES (aucun module
+// implicite). Conventions de la matrice :
+//   — → AUCUN · C → CONSULTATION · M → MODIFICATION · ADM → ADMINISTRATION.
+//
+// INVARIANT (testé dans permissions-utilisateur.test.ts) : un défaut ne peut
+// JAMAIS être INFÉRIEUR à ce que la baseline Edge (API_PERMISSIONS) laisse
+// passer pour ce rôle sur ce module — sinon un compte existant perdrait
+// l'accès à une API qui lui est ouverte aujourd'hui. Les cellules où la
+// matrice est PLUS LARGE que le pare-feu (ex. direction pour ACCUEIL/SANTÉ,
+// configuration pour DG/R2) se traduisent en VISIBILITÉ DE MENU : toute
+// écriture reste jugée par le pare-feu Edge, qui demeure la limite haute.
 
 const TOUS: NiveauPermission = 'ADMINISTRATION';
+const AUCUN: NiveauPermission = 'AUCUN';
 const C: NiveauPermission = 'CONSULTATION';
 const M: NiveauPermission = 'MODIFICATION';
 
-/** Niveau par défaut pour un rôle × module. 'AUCUN' si non listé. */
+/** Niveau par défaut pour un rôle × module (matrice du 14/12/2026). */
 export function niveauDefautRole(role: string, vue: string): NiveauPermission {
   const defauts = DEFAUTS_PAR_ROLE[role];
   return defauts?.[vue] ?? 'AUCUN';
 }
 
-const DEFAUTS_PAR_ROLE: Record<string, Partial<Record<string, NiveauPermission>>> = {
-  // ─── Administrateur système : administration complète de la plateforme ──
+const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> = {
+  // ─── Administrateur système : administration complète (colonne ADM) ──────
   ADMINISTRATEUR: {
     direction: TOUS,
     dossiers: TOUS,
@@ -70,112 +82,143 @@ const DEFAUTS_PAR_ROLE: Record<string, Partial<Record<string, NiveauPermission>>
     portail: TOUS,
     aide: TOUS,
   },
-  // ─── Direction Générale : vision transversale en consultation (§2) ───────
-  // Configuration Bots et Portail Client hors périmètre DG (§3 : « Non » /
-  // non listé) — extensibles par surcharge explicite de l'administrateur.
+  // ─── Direction Générale ≡ Responsable de service (colonnes identiques) ───
+  // Matrice 14/12/2026 : les deux rôles partagent EXACTEMENT les mêmes
+  // défauts. R2 conserve en outre son périmètre KPI forcé côté serveur
+  // (serviceResponsable — scopage des routes /api/kpi/*, fail-closed) et sa
+  // garde de dispatching (serviceResponsable === 'TECHNIQUE').
+  // permissions / portail : ADMIN seul · ia / chat / direction : lecture ·
+  // kpi-collaborateurs : M pour tous · aide : M (guides éditables).
   DIRECTION_GENERALE: {
     direction: C,
-    dossiers: C,
-    import: C,
-    technique: C,
-    comptabilite: C,
+    dossiers: M,
+    import: M,
+    technique: M,
+    comptabilite: M,
     reporting: C,
-    assures: C,
-    prestataires: C,
-    societes: C,
-    sante: C,
-    utilisateurs: C,
-    journal: C,
-    'kpi-collaborateurs': C,
+    assures: M,
+    prestataires: M,
+    societes: M,
+    sante: M,
+    utilisateurs: M, // baseline Edge /api/utilisateurs complète (DG) : écritures réelles
+    permissions: AUCUN,
+    configuration: M, // visibilité de menu — pare-feu bots réservé à l'ADMIN
+    journal: M,
+    'kpi-collaborateurs': M,
     ia: C,
     chat: C,
-    aide: M, // §2 : DG « Consulter, créer, modifier et mettre à jour » les guides
-    permissions: 'AUCUN',
-    configuration: 'AUCUN',
-    portail: 'AUCUN',
+    portail: AUCUN,
+    aide: M,
   },
-  // ─── Responsable de service : périmètre forcé côté serveur (R2 existant) ─
   RESPONSABLE_SERVICE: {
-    // Workflow REÇU 2026-12 (Étape 4) : le responsable du service TECHNIQUE
-    // (R2, portée serviceResponsable='TECHNIQUE' vérifiée côté route)
-    // dispose du DISPATCHING — Table des Dossiers en MODIFICATION (assignation,
-    // transmissions, retours, rejet) et du module Technique (file de travail).
-    'kpi-collaborateurs': C,
-    dossiers: M,
-    technique: M,
-    aide: C,
-    // Consultation de /api/kpis — même schéma que TECHNIQUE/COMPTABILITE :
-    // la route ne renvoie à ce rôle QUE la section de son service (scopage
-    // serveur serviceResponsable, fail-closed). La vue « Direction Générale »
-    // reste fermée (filtre par rôle + pare-feu Edge /api/direction).
     direction: C,
+    dossiers: M,
+    import: M,
+    technique: M,
+    comptabilite: M,
+    reporting: C,
+    assures: M,
+    prestataires: M,
+    societes: M,
+    sante: M,
+    utilisateurs: M,
+    permissions: AUCUN,
+    configuration: M,
+    journal: M,
+    'kpi-collaborateurs': M,
+    ia: C,
+    chat: C,
+    portail: AUCUN,
+    aide: M,
   },
   // ─── Accueil ──────────────────────────────────────────────────────────────
   ACCUEIL: {
-    import: M,
+    direction: C,
     dossiers: M,
-    societes: M,
-    // direction : AUCUN — le tableau de bord (même scopé) n'a aucun
-    // consommateur côté Accueil ; l'agrégat global reste ADMIN/DG.
-    technique: C, // lecture sociétés / barèmes / exclusions (baseline)
+    import: M,
+    technique: C,
+    comptabilite: AUCUN,
+    reporting: AUCUN,
     assures: C,
     prestataires: C,
+    societes: M,
     sante: M, // simulateur d'acte (POST baseline)
-    portail: C,
+    utilisateurs: AUCUN,
+    permissions: AUCUN,
+    configuration: AUCUN,
+    journal: AUCUN,
+    'kpi-collaborateurs': M,
     ia: C,
     chat: C,
+    portail: AUCUN,
     aide: C,
   },
   // ─── Service Technique ────────────────────────────────────────────────────
   TECHNIQUE: {
-    technique: M,
+    direction: C,
     dossiers: M,
+    import: C,
+    technique: M,
+    comptabilite: C, // rapprochement ISA × Compta en lecture (baseline)
+    reporting: AUCUN,
     assures: M,
     prestataires: M,
     societes: M,
-    // direction : consultation de /api/kpis — la route ne renvoie à ce rôle
-    // QUE la section de son périmètre (scopage serveur dans kpis/route.ts) ;
-    // les agrégats stratégiques DG ne quittent jamais le serveur.
-    direction: C,
-    comptabilite: C, // rapprochement ISA × Compta en lecture (baseline)
     sante: M,
-    portail: C,
+    utilisateurs: AUCUN,
+    permissions: AUCUN,
+    configuration: AUCUN,
+    journal: AUCUN,
+    'kpi-collaborateurs': M,
     ia: C,
     chat: C,
+    portail: AUCUN,
     aide: C,
   },
   // ─── Comptabilité ─────────────────────────────────────────────────────────
   COMPTABILITE: {
+    direction: C,
+    dossiers: M,
+    import: C,
+    technique: C,
     comptabilite: M,
     reporting: M,
-    dossiers: M,
-    societes: M,
-    // direction : consultation de /api/kpis — SEULEMENT la section
-    // comptabilité + finances par société (scopage serveur), pas les
-    // agrégats stratégiques DG ni la productivité inter-services.
-    direction: C,
-    technique: C, // sociétés / barèmes / exclusions en lecture (baseline)
     assures: C,
     prestataires: C,
-    sante: C, // actes-assure en lecture (baseline)
-    portail: C,
+    societes: M,
+    sante: C,
+    utilisateurs: AUCUN,
+    permissions: AUCUN,
+    configuration: AUCUN,
+    journal: AUCUN,
+    'kpi-collaborateurs': M,
     ia: C,
     chat: C,
+    portail: AUCUN,
     aide: C,
   },
   // ─── Contrôle Santé ───────────────────────────────────────────────────────
-  // Aucun accès aux vues financières (comptabilite / reporting / direction
-  // via /api/kpis) — pare-feu maintenu (règle stricte api-permissions).
+  // Vues financières (comptabilite / reporting) : AUCUN — pare-feu financier
+  // maintenu (règle stricte api-permissions, testé).
   SANTE: {
-    sante: M,
+    direction: C,
     dossiers: M, // PATCH limité au contrôle médical (garde applicative A-03/R3)
+    import: C,
+    technique: C,
+    comptabilite: AUCUN,
+    reporting: AUCUN,
     assures: C,
     prestataires: C,
     societes: C,
-    technique: C,
-    portail: C,
+    sante: M,
+    utilisateurs: AUCUN,
+    permissions: AUCUN,
+    configuration: AUCUN,
+    journal: AUCUN,
+    'kpi-collaborateurs': M,
     ia: C,
     chat: C,
+    portail: AUCUN,
     aide: C,
   },
 };
@@ -197,8 +240,14 @@ const ROUTES_HORS_MATRICE = [
   '/api/session',
   '/api/profil',
   '/api/permissions',
-  '/api/portail-client',
-  '/api/portail-prestataire',
+  // Famille /api/portail* : /api/portail sert de moteur de recherche de
+  // dossiers partagé (vue portail + chatbot) pour les rôles internes
+  // habilités au Edge ; /api/portail-client et /api/portail-prestataire
+  // relèvent de l'isolation par liaison serveur (règle 8). Le MODULE
+  // « portail » reste gouverné par la matrice pour la VISIBILITÉ DU MENU
+  // uniquement (défaut : ADMIN seul — matrice du 14/12/2026) : la garde de
+  // rôle Edge (API_PERMISSIONS) + l'isolation applicative s'appliquent.
+  '/api/portail',
   '/api/kpi/ma-performance',
   '/api/mail/send',
   '/api/mail/process',
@@ -252,7 +301,6 @@ const ROUTE_VUES: Array<{ prefixe: string; vue: string }> = [
   { prefixe: '/api/ia', vue: 'ia' },
   { prefixe: '/api/assistant', vue: 'chat' },
   { prefixe: '/api/aide', vue: 'aide' },
-  { prefixe: '/api/portail', vue: 'portail' },
   { prefixe: '/api/utilisateurs', vue: 'utilisateurs' },
   { prefixe: '/api/historique-parametres', vue: 'journal' },
   { prefixe: '/api/bot-messages', vue: 'configuration' },
@@ -322,13 +370,12 @@ export function niveauRequis(pathname: string, method: string): NiveauPermission
 }
 
 /**
- * Exceptions conversationnelles / recherche : POST ≡ lecture (envoi d'une
- * question à l'assistant, recherche de dossiers dans le portail) — le niveau
- * CONSULTATION suffit (DG incluse), AUCUN suffit à bloquer.
+ * Exceptions conversationnelles : POST ≡ lecture (envoi d'une question à
+ * l'assistant) — le niveau CONSULTATION suffit (DG incluse), AUCUN bloque.
+ * (La recherche du portail est hors matrice — voir ROUTES_HORS_MATRICE.)
  */
 const EXCEPTIONS_LECTURE: Array<{ prefixe: string }> = [
   { prefixe: '/api/assistant' },
-  { prefixe: '/api/portail' },
 ];
 
 // ─── Cache TTL (révocation quasi immédiate, sans requête par appel) ──────────

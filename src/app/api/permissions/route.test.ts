@@ -99,10 +99,10 @@ describe('GET /api/permissions', () => {
     const data = await res.json();
     expect(data.utilisateur.role).toBe('DIRECTION_GENERALE');
     expect(data.effectifs.comptabilite).toBe('CONSULTATION'); // surcharge
-    expect(data.effectifs.dossiers).toBe('CONSULTATION');     // défaut DG
-    expect(data.effectifs.aide).toBe('MODIFICATION');         // défaut DG (§2)
-    expect(data.plafonds.comptabilite).toBe('CONSULTATION');  // plafond Edge DG
-    expect(data.plafonds.utilisateurs).toBe('ADMINISTRATION'); // baseline complète
+    expect(data.effectifs.dossiers).toBe('MODIFICATION');     // défaut DG (matrice 14/12/2026)
+    expect(data.effectifs.aide).toBe('MODIFICATION');         // défaut DG (guides éditables)
+    expect(data.plafonds.comptabilite).toBe('MODIFICATION');  // plafond DG (≥ défaut matrice)
+    expect(data.plafonds.utilisateurs).toBe('ADMINISTRATION'); // baseline Edge complète
   });
 
   it('404 pour un utilisateur inconnu', async () => {
@@ -160,11 +160,11 @@ describe('PUT /api/permissions', () => {
     expect((await res.json()).erreur).toContain('Module inconnu');
   });
 
-  it('400 si le niveau dépasse le plafond Edge du rôle (DG MODIFICATION sur comptabilite)', async () => {
+  it('400 si le niveau dépasse le plafond du rôle (DG ADMINISTRATION sur comptabilite)', async () => {
     dbMocks.utilisateurFindUnique.mockResolvedValue(DG_USER);
     const res = await PUT(reqPut('https://innova.test/api/permissions', {
       utilisateurId: 'u-dg',
-      permissions: { comptabilite: 'MODIFICATION' }, // plafond DG = CONSULTATION
+      permissions: { comptabilite: 'ADMINISTRATION' }, // plafond DG = MODIFICATION (matrice 14/12/2026)
     }));
     expect(res.status).toBe(400);
     expect((await res.json()).erreur).toContain('périmètre du rôle');
