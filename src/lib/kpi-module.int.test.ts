@@ -105,18 +105,21 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
     expect(ouverte?.userId).toBe(COL1);
 
     // 2. Transition RECU → EN_ANALYSE (effectuée par col1/accueil) :
-    //    ACCUEIL fermé, TECHNIQUE ouvert
+    //    ACCUEIL fermé, CONTRÔLE MÉDICAL ouvert — SERVICE_PAR_STATUT
+    //    (workflow REÇU 2026-12) : l'analyse appartient au médecin conseil.
     await sync({ dossierId: D1, statutAvant: 'RECU', statutApres: 'EN_ANALYSE', gestionnairesApres: {}, userId: COL1, userRole: 'ACCUEIL' });
     const accueilFermee = await db.etapeTraitement.findFirst({ where: { dossierId: D1, service: 'ACCUEIL' } });
     expect(accueilFermee?.dateFin).not.toBeNull();
-    const techOuverte = await db.etapeTraitement.findFirst({ where: { dossierId: D1, dateFin: null } });
-    expect(techOuverte?.service).toBe('TECHNIQUE');
+    const cmOuverte = await db.etapeTraitement.findFirst({ where: { dossierId: D1, dateFin: null } });
+    expect(cmOuverte?.service).toBe('CONTROLE_MEDICAL');
 
-    // 3. RÉAFFECTATION du gestionnaire technique : deux périodes séparées
-    await sync({ dossierId: D1, statutAvant: 'EN_ANALYSE', statutApres: null,
-      gestionnairesApres: { TECHNIQUE: G1 }, userId: COL2, userRole: 'TECHNIQUE' });
+    // 3. Transition EN_ANALYSE → VALIDE (validation médicale) : CONTRÔLE
+    //    MÉDICAL fermé, TECHNIQUE ouvert au gestionnaire G1 — puis
+    //    RÉAFFECTATION vers G2 : deux périodes TECHNIQUE séparées.
+    await sync({ dossierId: D1, statutAvant: 'EN_ANALYSE', statutApres: 'VALIDE',
+      gestionnairesApres: { TECHNIQUE: G1 }, userId: COL2, userRole: 'SANTE' });
     await new Promise((r) => setTimeout(r, 30)); // séparer les horodatages
-    await sync({ dossierId: D1, statutAvant: 'EN_ANALYSE', statutApres: null,
+    await sync({ dossierId: D1, statutAvant: 'VALIDE', statutApres: null,
       gestionnairesApres: { TECHNIQUE: G2 }, userId: COL2, userRole: 'TECHNIQUE' });
     const techEtapes = await db.etapeTraitement.findMany({
       where: { dossierId: D1, service: 'TECHNIQUE' }, orderBy: { dateAffectation: 'asc' },
@@ -135,13 +138,12 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
     expect(suspension.reprisA).toBeNull();
     expect(apres.reprisA).not.toBeNull();
 
-    // 5. RETOUR POUR CORRECTION (statut conservé)
-    const retour = await db.$transaction((tx) => enregistrerRetourCorrection(tx, D1, 'EN_ANALYSE', COL2, 'Montant incohérent avec les soins'));
+    // 5. RETOUR POUR CORRECTION (statut conservé — le dossier est VALIDE)
+    const retour = await db.$transaction((tx) => enregistrerRetourCorrection(tx, D1, 'VALIDE', COL2, 'Montant incohérent avec les soins'));
     expect(retour.type).toBe('RETOUR_CORRECTION');
     expect(retour.dateFin).not.toBeNull();
 
     // 6. Transitions jusqu'à PAYE → plus d'étape ouverte
-    await sync({ dossierId: D1, statutAvant: 'EN_ANALYSE', statutApres: 'VALIDE', gestionnairesApres: { TECHNIQUE: G2 }, userId: COL2, userRole: 'TECHNIQUE' });
     await sync({ dossierId: D1, statutAvant: 'VALIDE', statutApres: 'EN_COMPTABILITE', gestionnairesApres: {}, userId: COL2, userRole: 'TECHNIQUE' });
     const comptaOuverte = await db.etapeTraitement.findFirst({ where: { dossierId: D1, dateFin: null } });
     expect(comptaOuverte?.service).toBe('COMPTABILITE');
@@ -157,10 +159,11 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
       chargerObjectifs(),
       chargerSeuils(),
     ]);
-    // D1 : 4 étapes TRAVAIL fermées (accueil, tech×2, compta) + 1 retour ;
-    // D2 : 1 étape ACCUEIL ouverte (créée au beforeAll ? non — D2 n'a PAS d'étape)
+    // D1 : 5 étapes TRAVAIL fermées (accueil, contrôle médical, tech×2,
+    // compta) + 1 retour — workflow REÇU 2026-12 (EN_ANALYSE = contrôle médical) ;
+    // D2 : aucune étape à ce stade (les siennes sont créées par les tests suivants)
     const d1 = etapes.filter((e) => e.dossierId === D1);
-    expect(d1.filter((e) => e.type === 'TRAVAIL')).toHaveLength(4);
+    expect(d1.filter((e) => e.type === 'TRAVAIL')).toHaveLength(5);
     expect(d1.filter((e) => e.type === 'RETOUR_CORRECTION')).toHaveLength(1);
 
     const perf = calculerPerformance(etapes, periode, objectifs, { inclureAnnuel: false });
@@ -284,7 +287,10 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
     const etapes = await chargerEtapesPeriode(periode, { societeId: SOC });
     const perf = calculerPerformance(etapes, periode, await chargerObjectifs(), { inclureAnnuel: false });
     const cm = perf.parService.find((s) => s.service === 'CONTROLE_MEDICAL');
-    expect(cm?.traites).toBe(1);
+    // Workflow REÇU 2026-12 : le dossier D1 passe AUSSI par le contrôle
+    // médical dans le test « cycle complet » (RECU → EN_ANALYSE → VALIDE,
+    // SERVICE_PAR_STATUT) — deux dossiers clôturés pour le service (D1 + D2).
+    expect(cm?.traites).toBe(2);
   }, 30000);
 
   it('export Excel : cohérence avec le tableau de bord (mêmes chiffres)', async () => {
@@ -312,27 +318,33 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
     expect(collabs.rowCount).toBeGreaterThanOrEqual(1);
   }, 30000);
 
-  it('matrice de permissions : KPI global refusé hors ADMIN, personnel autorisé', () => {
-    // Tentative d'accès global par un collaborateur → 403
-    expect(matchPermission('/api/kpi/performance', 'GET', 'ACCUEIL').allowed).toBe(false);
+  it('matrice de permissions (14/12/2026) : KPI scopé par rôle, paramétrage admin seul, externes refusés', () => {
+    // Matrice 14/12/2026 : le pare-feu Edge autorise la consultation KPI aux
+    // rôles internes — la ROUTE force ensuite le périmètre
+    // (resoudrePerimetreKpi : chaque rôle ne voit que son service, ACCUEIL et
+    // SANTE sans montants). Source verrouillée : comptes-demo.test.ts.
+    expect(matchPermission('/api/kpi/performance', 'GET', 'ACCUEIL').allowed).toBe(true);
+    expect(matchPermission('/api/kpi/performance', 'GET', 'TECHNIQUE').allowed).toBe(true);
+    expect(matchPermission('/api/kpi/performance', 'GET', 'DIRECTION_GENERALE').allowed).toBe(true);
     expect(matchPermission('/api/kpi/performance', 'GET', 'ADMINISTRATEUR').allowed).toBe(true);
     // Espace personnel : autorisé aux rôles internes, refusé aux rôles externes
     expect(matchPermission('/api/kpi/ma-performance', 'GET', 'ACCUEIL').allowed).toBe(true);
     expect(matchPermission('/api/kpi/ma-performance', 'GET', 'SANTE').allowed).toBe(true);
     expect(matchPermission('/api/kpi/ma-performance', 'GET', 'PORTAIL_CLIENT').allowed).toBe(false);
-    // Exports/alertes/paramétrage : ADMINISTRATEUR seul
-    expect(matchPermission('/api/kpi/export', 'GET', 'TECHNIQUE').allowed).toBe(false);
+    // Exports et alertes : rôles internes (scopés), paramétrage : ADMIN seul
+    expect(matchPermission('/api/kpi/export', 'GET', 'TECHNIQUE').allowed).toBe(true);
     expect(matchPermission('/api/kpi/objectifs', 'POST', 'ADMINISTRATEUR').allowed).toBe(true);
     expect(matchPermission('/api/kpi/objectifs', 'POST', 'COMPTABILITE').allowed).toBe(false);
+    expect(matchPermission('/api/kpi/objectifs', 'POST', 'DIRECTION_GENERALE').allowed).toBe(false);
     // Contrôle médical : SANTE autorisé, ACCUEIL refusé
     expect(matchPermission('/api/controle-medical/kpi-int-dossier1', 'POST', 'SANTE').allowed).toBe(true);
     expect(matchPermission('/api/controle-medical/kpi-int-dossier1', 'POST', 'ACCUEIL').allowed).toBe(false);
-    // Fiche individuelle (« Voir ») : mêmes rôles que le tableau de synthèse
-    // (admin/DG/R2) — refusée aux rôles internes (module AUCUN) et externes
+    // Fiche individuelle (« Voir ») : mêmes rôles internes que la synthèse
+    // (le périmètre reste forcé par la route), externes refusés
     expect(matchPermission('/api/kpi/performance/detail', 'GET', 'ADMINISTRATEUR').allowed).toBe(true);
     expect(matchPermission('/api/kpi/performance/detail', 'GET', 'DIRECTION_GENERALE').allowed).toBe(true);
     expect(matchPermission('/api/kpi/performance/detail', 'GET', 'RESPONSABLE_SERVICE').allowed).toBe(true);
-    expect(matchPermission('/api/kpi/performance/detail', 'GET', 'ACCUEIL').allowed).toBe(false);
+    expect(matchPermission('/api/kpi/performance/detail', 'GET', 'ACCUEIL').allowed).toBe(true);
     expect(matchPermission('/api/kpi/performance/detail', 'GET', 'PORTAIL_CLIENT').allowed).toBe(false);
     // default-deny : route non déclarée
     expect(matchPermission('/api/kpi/inexistant', 'GET', 'ADMINISTRATEUR').allowed).toBe(false);

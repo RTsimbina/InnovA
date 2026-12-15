@@ -125,7 +125,10 @@ describe.skipIf(!URL_RECETTE)('Rapprochement ISA × Comptabilité — intégrati
   it('TRAITEMENTS SIMULTANÉS : deux exécutions parallèles → pas de double ligne ni double transition', async () => {
     await db.dossier.update({
       where: { id: D_ECART },
-      data: { statut: 'EN_COMPTABILITE', montantCompta: 500_000 }, // conforme à nouveau
+      // Conforme à nouveau : montant ET référence comptable alignés sur l'ISA
+      // (une référence différente déclenche l'anomalie REFERENCE_DIFFERENTE
+      // et rétrograde en PARTIELLE — aucune transition EN_PAIEMENT).
+      data: { statut: 'EN_COMPTABILITE', montantCompta: 500_000, referenceCompta: 'TP-2026-0101' },
     });
     await db.rapprochementLigne.deleteMany({ where: { dossierId: D_ECART } });
 
