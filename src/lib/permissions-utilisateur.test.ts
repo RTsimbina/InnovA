@@ -1,15 +1,19 @@
 /**
  * Tests de la matrice d'accès par utilisateur (deux niveaux d'administration).
  * ────────────────────────────────────────────────────────────────────────────
+ * SOURCE : « Matrice des accès par défaut — InnovA » du 14/12/2026.
  * 1. INVARIANT FONDAMENTAL : pour toute route Edge-passable d'un rôle interne,
  *    le niveau PAR DÉFAUT du rôle doit suffire (sinon un compte existant
  *    perdrait l'accès à une API qui lui est ouverte aujourd'hui). Exception
- *    documentée : /api/utilisateurs — la baseline Edge a été élargie à la DG
- *    PRÉCISÉMENT pour permettre l'extension par surcharge (cahier §2 : « gérer
- *    selon les permissions accordées ») ; la matrice refuse par défaut.
- * 2. readOnly DG : GET/HEAD autorisés, écritures refusées au Edge.
- * 3. Défauts par rôle = tables du cahier (DG consultation, pare-feu financier
- *    SANTE intact, modules de service).
+ *    documentée : /api/aide — la baseline Edge est élargie pour permettre
+ *    l'extension par surcharge (les rôles de service héritent de la
+ *    CONSULTATION et l'admin peut les porter en MODIFICATION).
+ * 2. ALIGNEMENT PLAFONDS : le défaut hérité du rôle EST le plafond Edge du
+ *    rôle (matrice alignée) — la surcharge ne sert qu'à restreindre.
+ * 3. Défauts par rôle = table de la matrice du 14/12/2026 (DG identique au
+ *    Responsable de service ; permissions + portail réservés à l'ADMIN ;
+ *    ia / chat / direction en CONSULTATION ; kpi-collaborateurs en
+ *    MODIFICATION pour tous ; pare-feu financier SANTE intact).
  * 4. Exclusions de matrice : portails externes, espaces personnels, infra.
  */
 
@@ -21,6 +25,7 @@ vi.mock('@/lib/db', () => ({ db: {} }));
 
 import { API_PERMISSIONS, matchPermission } from './api-permissions';
 import {
+  DEFAUTS_PAR_ROLE,
   niveauDefautRole,
   niveauRequis,
   vueDeRoute,
@@ -29,6 +34,7 @@ import {
 import {
   ORDRE_NIVEAU,
   MODULES_PERMISSIONNABLES,
+  PLAFONDS_PAR_ROLE,
   plafondRole,
   NIVEAUX_PERMISSION,
   type NiveauPermission,
@@ -37,11 +43,11 @@ import {
 const INTERNES = ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'];
 const EXTERNES = ['PORTAIL_CLIENT', 'CONTACT_ENTREPRISE', 'PRESTATAIRE'];
 
-/** Baselines Edge élargies VOLONTAIREMENT pour l'extension par surcharge :
- *  /api/utilisateurs (DG « gérer selon les droits accordés ») et /api/aide
- *  (créer/modifier les guides — ADMIN + DG par défaut, rôles de service sur
- *  surcharge). La matrice côté Node applique le niveau requis sur ces routes. */
-const EXTENSIONS_PAR_SURCHARGE = new Set<string>(['/api/utilisateurs', '/api/aide']);
+/** Baseline Edge élargie VOLONTAIREMENT pour l'extension par surcharge :
+ *  /api/aide (créer/modifier les guides — ADMIN + DG par défaut, rôles de
+ *  service sur surcharge). La matrice côté Node applique le niveau requis
+ *  sur cette route. */
+const EXTENSIONS_PAR_SURCHARGE = new Set<string>(['/api/aide']);
 
 /** Le rôle passe-t-il le pare-feu Edge pour ce préfixe × méthode ? */
 function edgePassable(
@@ -144,12 +150,18 @@ describe('niveauRequis — consultation ≠ modification ≠ administration', ()
     expect(niveauRequis('/api/dossiers', 'DELETE')).toBe('MODIFICATION');
   });
 
-  it('le paramétrage exige ADMINISTRATION', () => {
+  it('le paramétrage métier exige ADMINISTRATION', () => {
     expect(niveauRequis('/api/kpi/objectifs', 'POST')).toBe('ADMINISTRATION');
     expect(niveauRequis('/api/kpi/seuils', 'PUT')).toBe('ADMINISTRATION');
-    expect(niveauRequis('/api/bot-status', 'GET')).toBe('ADMINISTRATION');
-    expect(niveauRequis('/api/email-config', 'PUT')).toBe('ADMINISTRATION');
     expect(niveauRequis('/api/historique-parametres', 'GET')).toBe('CONSULTATION');
+    expect(niveauRequis('/api/historique-parametres', 'DELETE')).toBe('ADMINISTRATION');
+  });
+
+  it('matrice 14/12/2026 : la configuration bots passe au régime standard (M pour DG/RS)', () => {
+    expect(niveauRequis('/api/bot-status', 'GET')).toBe('CONSULTATION');
+    expect(niveauRequis('/api/bot-messages', 'POST')).toBe('MODIFICATION');
+    expect(niveauRequis('/api/email-config', 'PUT')).toBe('MODIFICATION');
+    expect(niveauRequis('/api/mail/dns-check', 'GET')).toBe('CONSULTATION');
   });
 
   it('l\u2019Assistant IA : discuter est un acte de CONSULTATION (même POST)', () => {
@@ -183,48 +195,70 @@ describe('INVARIANT — aucun compte existant ne perd l\u2019accès à une API o
     expect(violations).toEqual([]);
   });
 
-  it('les extensions par surcharge documentées sont /api/utilisateurs et /api/aide', () => {
-    expect([...EXTENSIONS_PAR_SURCHARGE].sort()).toEqual(['/api/aide', '/api/utilisateurs']);
-    // Baseline Edge : la DG passe (prévue pour la surcharge), mais le défaut
-    // CONSULTATION refuse l\u2019écriture tant que l\u2019admin n\u2019a rien accordé.
-    expect(matchPermission('/api/utilisateurs', 'POST', 'DIRECTION_GENERALE').allowed).toBe(true);
-    expect(niveauRequis('/api/utilisateurs', 'POST')).toBe('MODIFICATION');
-    expect(ORDRE_NIVEAU[niveauDefautRole('DIRECTION_GENERALE', 'utilisateurs')])
-      .toBeLessThan(ORDRE_NIVEAU.MODIFICATION);
+  it('l\u2019extension par surcharge documentée est /api/aide', () => {
+    expect([...EXTENSIONS_PAR_SURCHARGE].sort()).toEqual(['/api/aide']);
     // Aide : DG en MODIFICATION par défaut (§2 — guides éditables), rôles de
     // service en CONSULTATION (refus par défaut, extension par surcharge).
     expect(matchPermission('/api/aide', 'POST', 'DIRECTION_GENERALE').allowed).toBe(true);
+    expect(matchPermission('/api/aide', 'POST', 'ACCUEIL').allowed).toBe(true); // baseline Edge
     expect(niveauRequis('/api/aide', 'POST')).toBe('MODIFICATION');
     expect(niveauDefautRole('DIRECTION_GENERALE', 'aide')).toBe('MODIFICATION');
     expect(niveauDefautRole('ACCUEIL', 'aide')).toBe('CONSULTATION');
     expect(plafondRole('ACCUEIL', 'aide')).toBe('MODIFICATION');
+    // /api/utilisateurs n'est PLUS une extension : DG et RS héritent de la
+    // MODIFICATION par défaut (matrice 14/12/2026).
+    expect(matchPermission('/api/utilisateurs', 'POST', 'DIRECTION_GENERALE').allowed).toBe(true);
+    expect(matchPermission('/api/utilisateurs', 'POST', 'RESPONSABLE_SERVICE').allowed).toBe(true);
+    expect(niveauDefautRole('DIRECTION_GENERALE', 'utilisateurs')).toBe('MODIFICATION');
+    expect(niveauDefautRole('RESPONSABLE_SERVICE', 'utilisateurs')).toBe('MODIFICATION');
   });
 });
 
-// ─── readOnly DG (pare-feu Edge) ─────────────────────────────────────────────
+// ─── Baseline Edge par rôle (matrice 14/12/2026) ─────────────────────────────
 
-describe('readOnly DIRECTION_GENERALE — consultation globale, écritures refusées', () => {
-  const lectureDG: Array<[string]> = [
-    ['/api/dossiers'], ['/api/kpis'], ['/api/reporting'], ['/api/societes'],
-    ['/api/assures'], ['/api/prestataires'], ['/api/ia'], ['/api/historique-parametres'],
-    ['/api/comptabilite/rapprochement'], ['/api/technique/societes'],
-    ['/api/sante/actes-assure'], ['/api/import'], ['/api/entreprises'],
+describe('Edge DIRECTION_GENERALE — modules M ouverts, modules C/CAUCUN fermés', () => {
+  const ecritureDG: Array<[string, string]> = [
+    ['/api/dossiers', 'POST'], ['/api/dossiers', 'PATCH'], ['/api/dossiers', 'PUT'],
+    ['/api/import', 'POST'], ['/api/comptabilite/import-suivi', 'POST'],
+    ['/api/comptabilite/rapprochement', 'POST'], ['/api/appels-fonds', 'POST'],
+    ['/api/technique/import-isa', 'POST'], ['/api/baremes', 'POST'],
+    ['/api/technique/societes', 'POST'], ['/api/assures', 'POST'],
+    ['/api/assures/import', 'POST'], ['/api/prestataires', 'POST'],
+    ['/api/prestataires/groupes', 'POST'], ['/api/societes', 'POST'],
+    ['/api/contrats', 'POST'], ['/api/sante/simuler-acte', 'POST'],
+    ['/api/controle-medical', 'POST'], ['/api/utilisateurs', 'POST'],
+    ['/api/bot-messages', 'POST'], ['/api/email-config', 'PUT'],
+    ['/api/upload', 'POST'], ['/api/email-mensuel', 'POST'],
   ];
-  it.each(lectureDG)('DG GET %s → autorisé', route => {
-    expect(matchPermission(route, 'GET', 'DIRECTION_GENERALE').allowed).toBe(true);
+  it.each(ecritureDG)('DG %s %s → autorisé (module en MODIFICATION)', (route, method) => {
+    expect(matchPermission(route, method, 'DIRECTION_GENERALE').allowed).toBe(true);
   });
 
-  it.each([
-    ['/api/dossiers', 'POST'], ['/api/dossiers', 'DELETE'], ['/api/reporting', 'POST'],
-    ['/api/comptabilite/import-suivi', 'POST'], ['/api/technique/societes', 'PUT'], // PUT non exporté → refus méthode
-    ['/api/appels-fonds', 'PUT'], ['/api/contrats', 'POST'], ['/api/baremes', 'POST'],
-    ['/api/sante/simuler-acte', 'POST'], ['/api/dic', 'POST'],
-    ['/api/historique-parametres', 'DELETE'], ['/api/email-mensuel', 'DELETE'],
-  ])('DG %s %s → refusé (consultation seule ou méthode non exportée)', (route, method) => {
-    const verdict = matchPermission(route, method, 'DIRECTION_GENERALE');
-    expect(verdict.allowed).toBe(false);
-    expect(verdict.status).toBe(403);
-    expect(verdict.error).toMatch(/Consultation seule|non supportée/);
+  const refusDG: Array<[string, string]> = [
+    ['/api/dossiers', 'DELETE'], // suppression = acte d'ADMINISTRATION
+    ['/api/reporting', 'POST'], // module reporting = CONSULTATION
+    ['/api/reporting', 'DELETE'],
+    ['/api/portail', 'GET'], // module réservé à l'ADMINISTRATEUR
+    ['/api/portail', 'POST'],
+    ['/api/kpi/objectifs', 'POST'], // paramétrage KPI = ADMINISTRATION
+    ['/api/kpi/seuils', 'PUT'],
+    ['/api/appels-fonds', 'DELETE'],
+    ['/api/contrats', 'DELETE'],
+    ['/api/baremes', 'DELETE'],
+    ['/api/societes', 'DELETE'],
+    ['/api/historique-parametres', 'DELETE'], // purge du journal = ADMINISTRATION
+  ];
+  it.each(refusDG)('DG %s %s → refusé au Edge', (route, method) => {
+    expect(matchPermission(route, method, 'DIRECTION_GENERALE').allowed).toBe(false);
+  });
+
+  it('DG consulte les modules en CONSULTATION (GET)', () => {
+    expect(matchPermission('/api/reporting', 'GET', 'DIRECTION_GENERALE').allowed).toBe(true);
+    expect(matchPermission('/api/kpis', 'GET', 'DIRECTION_GENERALE').allowed).toBe(true);
+    expect(matchPermission('/api/ia', 'GET', 'DIRECTION_GENERALE').allowed).toBe(true);
+    expect(matchPermission('/api/assistant', 'POST', 'DIRECTION_GENERALE').allowed).toBe(true);
+    expect(matchPermission('/api/bot-status', 'GET', 'DIRECTION_GENERALE').allowed).toBe(true);
+    expect(matchPermission('/api/historique-parametres', 'GET', 'DIRECTION_GENERALE').allowed).toBe(true);
   });
 
   it('DG discute avec l\u2019Assistant IA (GET et POST)', () => {
@@ -232,68 +266,154 @@ describe('readOnly DIRECTION_GENERALE — consultation globale, écritures refus
     expect(matchPermission('/api/assistant', 'POST', 'DIRECTION_GENERALE').allowed).toBe(true);
   });
 
-  it('le pare-feu financier SANTE est INTACT', () => {
+  it('le pare-feu financier SANTE est INTACT (scopage sans montant sur /api/kpis)', () => {
+    // Module « direction » = CONSULTATION pour SANTE — mais via une branche
+    // dédiée SANS montant (kpis/route.ts) ; le pare-feu des routes
+    // financières reste intégral.
     expect(matchPermission('/api/reporting', 'GET', 'SANTE').allowed).toBe(false);
-    expect(matchPermission('/api/kpis', 'GET', 'SANTE').allowed).toBe(false);
     expect(matchPermission('/api/comptabilite/rapprochement', 'GET', 'SANTE').allowed).toBe(false);
-    // …et DG ne reçoit rien de plus en écriture qu\u2019avant sur ces routes.
-    expect(matchPermission('/api/kpi/objectifs', 'POST', 'DIRECTION_GENERALE').allowed).toBe(false);
-    expect(matchPermission('/api/bot-status', 'GET', 'DIRECTION_GENERALE').allowed).toBe(false);
+    expect(matchPermission('/api/comptabilite/import-suivi', 'GET', 'SANTE').allowed).toBe(false);
+    expect(matchPermission('/api/appels-fonds', 'GET', 'SANTE').allowed).toBe(false);
+    // Le tableau de bord scopé (réception/productivité sans montants) est ouvert :
+    expect(matchPermission('/api/kpis', 'GET', 'SANTE').allowed).toBe(true);
+    expect(matchPermission('/api/kpis', 'GET', 'ACCUEIL').allowed).toBe(true);
   });
 
-  it('les autres rôles conservent leur baseline inchangée', () => {
+  it('les autres rôles conservent leur baseline (ajustée à la matrice)', () => {
     expect(matchPermission('/api/dossiers', 'POST', 'ACCUEIL').allowed).toBe(true);
     expect(matchPermission('/api/dossiers', 'GET', 'SANTE').allowed).toBe(true);
     expect(matchPermission('/api/dossiers', 'POST', 'SANTE').allowed).toBe(false);
     expect(matchPermission('/api/utilisateurs', 'GET', 'TECHNIQUE').allowed).toBe(false);
     expect(matchPermission('/api/portail-client', 'GET', 'PORTAIL_CLIENT').allowed).toBe(true);
+    // Module « portail » fermé aux rôles de service (matrice 14/12/2026) :
+    expect(matchPermission('/api/portail', 'GET', 'ACCUEIL').allowed).toBe(false);
+    expect(matchPermission('/api/portail', 'GET', 'TECHNIQUE').allowed).toBe(false);
+    expect(matchPermission('/api/portail', 'GET', 'COMPTABILITE').allowed).toBe(false);
+    // Module « import » = CONSULTATION pour Technique / Comptabilité / Santé :
+    expect(matchPermission('/api/import', 'GET', 'TECHNIQUE').allowed).toBe(true);
+    expect(matchPermission('/api/import', 'POST', 'TECHNIQUE').allowed).toBe(false);
+    expect(matchPermission('/api/import', 'GET', 'COMPTABILITE').allowed).toBe(true);
+    expect(matchPermission('/api/import', 'GET', 'SANTE').allowed).toBe(true);
+    // Module « chat » = CONSULTATION pour le Responsable de service :
+    expect(matchPermission('/api/assistant', 'POST', 'RESPONSABLE_SERVICE').allowed).toBe(true);
+    expect(matchPermission('/api/ia', 'GET', 'RESPONSABLE_SERVICE').allowed).toBe(true);
+    // kpi-collaborateurs = MODIFICATION pour tous les rôles internes :
+    expect(matchPermission('/api/kpi/performance', 'GET', 'ACCUEIL').allowed).toBe(true);
+    expect(matchPermission('/api/kpi/performance', 'GET', 'TECHNIQUE').allowed).toBe(true);
+    expect(matchPermission('/api/kpi/performance', 'GET', 'COMPTABILITE').allowed).toBe(true);
+    expect(matchPermission('/api/kpi/performance', 'GET', 'SANTE').allowed).toBe(true);
+    // Paramétrage KPI toujours réservé à l'ADMINISTRATEUR :
+    expect(matchPermission('/api/kpi/objectifs', 'POST', 'ACCUEIL').allowed).toBe(false);
+    expect(matchPermission('/api/kpi/objectifs', 'POST', 'DIRECTION_GENERALE').allowed).toBe(false);
   });
 });
 
-// ─── Défauts par rôle — tables du cahier des charges ─────────────────────────
+// ─── Défauts par rôle — matrice du 14/12/2026 ────────────────────────────────
 
-describe('défauts par rôle', () => {
-  it('DG : consultation transversale, aide éditable, bots/portail exclus', () => {
-    for (const vue of ['direction', 'dossiers', 'import', 'technique', 'comptabilite', 'reporting', 'assures', 'prestataires', 'societes', 'sante', 'utilisateurs', 'journal', 'kpi-collaborateurs', 'ia', 'chat']) {
+describe('matrice complète — 7 rôles × 19 modules', () => {
+  it('chaque rôle interne porte un registre COMPLET des 19 modules', () => {
+    for (const role of INTERNES) {
+      expect(Object.keys(DEFAUTS_PAR_ROLE[role] ?? {}).sort())
+        .toEqual(MODULES_PERMISSIONNABLES.map(m => m.key).sort());
+    }
+  });
+
+  it('le défaut hérité ne dépasse JAMAIS le plafond Edge du rôle (matrice alignée)', () => {
+    const exceptions: string[] = [];
+    for (const role of INTERNES) {
+      for (const m of MODULES_PERMISSIONNABLES) {
+        const defaut = niveauDefautRole(role, m.key);
+        const plafond = plafondRole(role, m.key);
+        expect(ORDRE_NIVEAU[defaut]).toBeLessThanOrEqual(ORDRE_NIVEAU[plafond]);
+        if (defaut !== plafond) exceptions.push(`${role}/${m.key}`);
+      }
+    }
+    // SEULE extension par surcharge documentée : les guides (« aide »)
+    // restent éditables pour un rôle de service (modèle GuideAide).
+    expect(exceptions.sort()).toEqual([
+      'ACCUEIL/aide', 'COMPTABILITE/aide', 'SANTE/aide', 'TECHNIQUE/aide',
+    ]);
+  });
+
+  it('PLAFONDS_PAR_ROLE liste exactement les 7 rôles internes', () => {
+    expect(Object.keys(PLAFONDS_PAR_ROLE).sort()).toEqual([...INTERNES].sort());
+  });
+
+  it('Direction Générale et Responsable de service : PÉRIMÈTRE IDENTIQUE', () => {
+    for (const m of MODULES_PERMISSIONNABLES) {
+      expect(niveauDefautRole('RESPONSABLE_SERVICE', m.key))
+        .toBe(niveauDefautRole('DIRECTION_GENERALE', m.key));
+    }
+  });
+
+  it('DG : gestion des flux en MODIFICATION, vision en CONSULTATION', () => {
+    for (const vue of ['dossiers', 'import', 'technique', 'comptabilite', 'assures', 'prestataires', 'societes', 'sante', 'utilisateurs', 'configuration', 'journal', 'kpi-collaborateurs', 'aide']) {
+      expect(niveauDefautRole('DIRECTION_GENERALE', vue)).toBe('MODIFICATION');
+    }
+    for (const vue of ['direction', 'reporting', 'ia', 'chat']) {
       expect(niveauDefautRole('DIRECTION_GENERALE', vue)).toBe('CONSULTATION');
     }
-    expect(niveauDefautRole('DIRECTION_GENERALE', 'aide')).toBe('MODIFICATION');
-    for (const vue of ['configuration', 'portail', 'permissions']) {
+    for (const vue of ['permissions', 'portail']) {
       expect(niveauDefautRole('DIRECTION_GENERALE', vue)).toBe('AUCUN');
     }
   });
 
-  it('profils de service : administration de leur module, consultation du circuit', () => {
-    expect(niveauDefautRole('ACCUEIL', 'import')).toBe('MODIFICATION');
-    expect(niveauDefautRole('TECHNIQUE', 'technique')).toBe('MODIFICATION');
-    expect(niveauDefautRole('TECHNIQUE', 'dossiers')).toBe('MODIFICATION');
-    expect(niveauDefautRole('TECHNIQUE', 'comptabilite')).toBe('CONSULTATION');
-    expect(niveauDefautRole('COMPTABILITE', 'comptabilite')).toBe('MODIFICATION');
-    expect(niveauDefautRole('COMPTABILITE', 'dossiers')).toBe('MODIFICATION');
-    expect(niveauDefautRole('COMPTABILITE', 'technique')).toBe('CONSULTATION');
-    expect(niveauDefautRole('ACCUEIL', 'technique')).toBe('CONSULTATION');
-    // Tableau de bord (« propre à chaque utilisateur ») : Accueil n'a aucun
-    // consommateur de /api/kpis — AUCUN ; Technique et Comptabilité gardent
-    // la CONSULTATION (la route ne renvoie à ces rôles que LEUR section,
-    // scopage serveur — les agrégats stratégiques DG restent ADMIN/DG).
-    expect(niveauDefautRole('ACCUEIL', 'direction')).toBe('AUCUN');
-    expect(matchPermission('/api/kpis', 'GET', 'ACCUEIL').allowed).toBe(false);
-    expect(niveauDefautRole('TECHNIQUE', 'direction')).toBe('CONSULTATION');
-    expect(niveauDefautRole('COMPTABILITE', 'direction')).toBe('CONSULTATION');
+  it('ACCUEIL : réception en MODIFICATION, circuit en CONSULTATION, finance fermée', () => {
+    for (const vue of ['dossiers', 'import', 'societes', 'sante', 'kpi-collaborateurs']) {
+      expect(niveauDefautRole('ACCUEIL', vue)).toBe('MODIFICATION');
+    }
+    for (const vue of ['direction', 'technique', 'assures', 'prestataires', 'ia', 'chat', 'aide']) {
+      expect(niveauDefautRole('ACCUEIL', vue)).toBe('CONSULTATION');
+    }
+    for (const vue of ['comptabilite', 'reporting', 'utilisateurs', 'permissions', 'configuration', 'journal', 'portail']) {
+      expect(niveauDefautRole('ACCUEIL', vue)).toBe('AUCUN');
+    }
   });
 
-  it('SANTE : module santé + circuit, JAMAIS la finance', () => {
+  it('TECHNIQUE : analyse en MODIFICATION, import/comptabilite en CONSULTATION', () => {
+    for (const vue of ['dossiers', 'technique', 'assures', 'prestataires', 'societes', 'sante', 'kpi-collaborateurs']) {
+      expect(niveauDefautRole('TECHNIQUE', vue)).toBe('MODIFICATION');
+    }
+    for (const vue of ['direction', 'import', 'comptabilite', 'ia', 'chat', 'aide']) {
+      expect(niveauDefautRole('TECHNIQUE', vue)).toBe('CONSULTATION');
+    }
+    for (const vue of ['reporting', 'utilisateurs', 'permissions', 'configuration', 'journal', 'portail']) {
+      expect(niveauDefautRole('TECHNIQUE', vue)).toBe('AUCUN');
+    }
+  });
+
+  it('COMPTABILITE : finance en MODIFICATION, circuit en CONSULTATION', () => {
+    for (const vue of ['dossiers', 'comptabilite', 'reporting', 'societes', 'kpi-collaborateurs']) {
+      expect(niveauDefautRole('COMPTABILITE', vue)).toBe('MODIFICATION');
+    }
+    for (const vue of ['direction', 'import', 'technique', 'assures', 'prestataires', 'sante', 'ia', 'chat', 'aide']) {
+      expect(niveauDefautRole('COMPTABILITE', vue)).toBe('CONSULTATION');
+    }
+    for (const vue of ['utilisateurs', 'permissions', 'configuration', 'journal', 'portail']) {
+      expect(niveauDefautRole('COMPTABILITE', vue)).toBe('AUCUN');
+    }
+  });
+
+  it('SANTE : analyse médicale en MODIFICATION, JAMAIS la finance', () => {
     expect(niveauDefautRole('SANTE', 'sante')).toBe('MODIFICATION');
     expect(niveauDefautRole('SANTE', 'dossiers')).toBe('MODIFICATION');
-    for (const vue of ['direction', 'comptabilite', 'reporting', 'import', 'utilisateurs', 'configuration', 'journal']) {
+    expect(niveauDefautRole('SANTE', 'kpi-collaborateurs')).toBe('MODIFICATION');
+    for (const vue of ['direction', 'import', 'technique', 'assures', 'prestataires', 'societes', 'ia', 'chat', 'aide']) {
+      expect(niveauDefautRole('SANTE', vue)).toBe('CONSULTATION');
+    }
+    // Pare-feu financier : comptabilite / reporting fermés pour SANTE.
+    for (const vue of ['comptabilite', 'reporting', 'utilisateurs', 'permissions', 'configuration', 'journal', 'portail']) {
       expect(niveauDefautRole('SANTE', vue)).toBe('AUCUN');
     }
   });
 
-  it('RESPONSABLE_SERVICE : KPI portée service + aide', () => {
-    expect(niveauDefautRole('RESPONSABLE_SERVICE', 'kpi-collaborateurs')).toBe('CONSULTATION');
-    expect(niveauDefautRole('RESPONSABLE_SERVICE', 'aide')).toBe('CONSULTATION');
-    expect(niveauDefautRole('RESPONSABLE_SERVICE', 'comptabilite')).toBe('AUCUN');
+  it('RESPONSABLE_SERVICE : périmètre de direction + gardes applicatives de service', () => {
+    // Le scopage serveur (KPI à son service, dispatching TECHNIQUE,
+    // réponse DIC gardée par la route) borne les ACTIONS — la matrice ne
+    // définit que le niveau hérité.
+    expect(niveauDefautRole('RESPONSABLE_SERVICE', 'kpi-collaborateurs')).toBe('MODIFICATION');
+    expect(niveauDefautRole('RESPONSABLE_SERVICE', 'aide')).toBe('MODIFICATION');
+    expect(niveauDefautRole('RESPONSABLE_SERVICE', 'dossiers')).toBe('MODIFICATION');
   });
 
   it('tout niveau par défaut appartient au référentiel des 4 niveaux', () => {

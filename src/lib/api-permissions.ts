@@ -72,20 +72,19 @@ export const API_PERMISSIONS: Record<
     roles: ['PRESTATAIRE', 'ADMINISTRATEUR'],
   },
   '/api/dossiers': {
+    // Matrice 14/12/2026 : DG et RS sur le module « dossiers » en
+    // MODIFICATION — readOnly DG retiré, écritures ouvertes (POST/PUT/PATCH).
     // RESPONSABLE_SERVICE (R2) : consultation de la Table des Dossiers +
     // actions de DISPATCHING du service TECHNIQUE (workflow REÇU 2026-12,
     // Étape 4) — les écritures restent bornées côté route par la garde
-    // applicative serviceResponsable === 'TECHNIQUE'.
-    roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE', 'PORTAIL_CLIENT', 'CONTACT_ENTREPRISE'],
-    // DG : consultation globale (cahier « Direction Générale » — Table des
-    // Dossiers), écritures refusées au Edge (surcharges individuelles possibles
-    // côté Node via la matrice d'accès).
-    readOnly: ['DIRECTION_GENERALE'],
+    // applicative serviceResponsable === 'TECHNIQUE'. La suppression
+    // (DELETE) reste un acte d'ADMINISTRATION.
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE', 'PORTAIL_CLIENT', 'CONTACT_ENTREPRISE'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE'], // Créer un dossier
-      PUT: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'], // Créer un dossier
+      PUT: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
       DELETE: ['ADMINISTRATEUR'],
-      PATCH: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE'], // Changer statut + dispatching technique (gardes applicatives)
+      PATCH: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE'], // Changer statut + dispatching technique (gardes applicatives)
       // ACCUEIL sur PATCH (A-03) : uniquement le glisser-déposer Kanban —
       // transitions RECU → EN_ANALYSE / REJETE (DOSSIER_ROLE_TRANSITIONS).
       // La route /api/dossiers/[id] borne ce rôle au seul champ `statut` :
@@ -120,13 +119,14 @@ export const API_PERMISSIONS: Record<
   '/api/kpis': {
     // Tableau de bord — le CONTENU est scopé par rôle DANS LA ROUTE
     // (kpis/route.ts) : ADMINISTRATEUR + DIRECTION_GENERALE (lecture seule)
-    // reçoivent les agrégats stratégiques globaux ; TECHNIQUE et
-    // COMPTABILITE ne reçoivent que la section de leur périmètre (celle que
-    // leur vue affiche) — jamais les agrégats DG. ACCUEIL n'a aucun
-    // consommateur de cette route : retiré. SANTE volontairement exclu :
-    // données financières.
+    // reçoivent les agrégats stratégiques globaux ; TECHNIQUE, COMPTABILITE
+    // et RESPONSABLE_SERVICE ne reçoivent que la section de leur périmètre ;
+    // ACCUEIL (réception) et SANTE (productivité contrôle médical) ont une
+    // branche scopée SANS montants — matrice 14/12/2026, colonne
+    // « direction » = CONSULTATION pour tous les rôles internes, pare-feu
+    // financier maintenu (aucun montant hors ADMIN/DG/TECH/COMPTA).
     roles: ['ADMINISTRATEUR', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    readOnly: ['DIRECTION_GENERALE', 'ACCUEIL', 'SANTE'],
     only: ['GET'],
   },
   // Espace de travail personnel (« Mon tableau de bord ») : le serveur mesure
@@ -145,7 +145,12 @@ export const API_PERMISSIONS: Record<
   // Le PARAMÉTRAGE (objectifs, seuils) reste réservé à ADMINISTRATEUR :
   // aucune entrée DIRECTION_GENERALE / RESPONSABLE_SERVICE ici.
   '/api/kpi/performance': {
-    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+    // Matrice 14/12/2026 (module « kpi-collaborateurs » = MODIFICATION pour
+    // tous les rôles internes) : consultation GLOBALE (ADMIN + DG), SERVICE
+    // (RESPONSABLE_SERVICE — portée forcée, et rôles de service bornés à
+    // LEUR service par resoudrePerimetreKpi). Le PARAMÉTRAGE (objectifs,
+    // seuils) reste réservé à ADMINISTRATEUR.
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
     only: ['GET'],
   },
   // Fiche individuelle (bouton « Voir ») : mêmes rôles que le tableau de
@@ -154,15 +159,15 @@ export const API_PERMISSIONS: Record<
   // R2 : consultation bornée à son service, fail-closed sans service associé.
   // La route force de toute façon le périmètre (resoudrePerimetreKpi).
   '/api/kpi/performance/detail': {
-    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
     only: ['GET'],
   },
   '/api/kpi/export': {
-    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
     only: ['GET'],
   },
   '/api/kpi/alertes': {
-    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
     only: ['GET'],
   },
   '/api/kpi/objectifs': {
@@ -178,21 +183,26 @@ export const API_PERMISSIONS: Record<
     roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
   },
   // Contrôle médical : étapes hors circuit des statuts, rôles habilités SANTE
-  // (rôle « Contrôle Santé ») et ADMINISTRATEUR.
+  // (rôle « Contrôle Santé ») et ADMINISTRATEUR. Matrice 14/12/2026 (module
+  // « sante » = MODIFICATION pour DG et RS) : supervision et écritures
+  // ouvertes à la Direction Générale et au Responsable de service.
   '/api/controle-medical': {
-    roles: ['SANTE', 'ADMINISTRATEUR'],
-    // DG : supervision des contrôles et résultats (lecture seule).
-    readOnly: ['DIRECTION_GENERALE'],
+    roles: ['SANTE', 'ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
   },
   '/api/ia': {
-    roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
+    roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE'],
     readOnly: ['DIRECTION_GENERALE'],
     only: ['GET'],
   },
   '/api/assistant': {
+    // Matrice 14/12/2026 : module « chat » = CONSULTATION pour tous les rôles
+    // internes (RESPONSABLE_SERVICE ajouté) + comptes de portail ;
+    // l'isolation des données est appliquée côté serveur par le moteur
+    // (scope par rôle).
     roles: [
       'ADMINISTRATEUR',
       'DIRECTION_GENERALE',
+      'RESPONSABLE_SERVICE',
       'ACCUEIL',
       'TECHNIQUE',
       'COMPTABILITE',
@@ -205,6 +215,7 @@ export const API_PERMISSIONS: Record<
       GET: [
         'ADMINISTRATEUR',
         'DIRECTION_GENERALE',
+        'RESPONSABLE_SERVICE',
         'ACCUEIL',
         'TECHNIQUE',
         'COMPTABILITE',
@@ -216,6 +227,7 @@ export const API_PERMISSIONS: Record<
       POST: [
         'ADMINISTRATEUR',
         'DIRECTION_GENERALE',
+        'RESPONSABLE_SERVICE',
         'ACCUEIL',
         'TECHNIQUE',
         'COMPTABILITE',
@@ -227,22 +239,22 @@ export const API_PERMISSIONS: Record<
     },
   },
   '/api/import': {
-    roles: ['ADMINISTRATEUR', 'ACCUEIL'],
-    // DG : supervision de l'activité du service Accueil — lecture seule.
-    readOnly: ['DIRECTION_GENERALE'],
+    // Matrice 14/12/2026 (module « import ») : DG et RS en MODIFICATION
+    // (rôles + écritures) ; Technique, Comptabilité et Contrôle Santé en
+    // CONSULTATION (lecture seule).
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'RESPONSABLE_SERVICE'],
+    readOnly: ['TECHNIQUE', 'COMPTABILITE', 'SANTE'],
   },
   '/api/comptabilite/import-suivi': {
-    roles: ['ADMINISTRATEUR', 'COMPTABILITE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'COMPTABILITE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
     },
   },
   '/api/comptabilite/import-sage': {
-    roles: ['ADMINISTRATEUR', 'COMPTABILITE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'COMPTABILITE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
     },
   },
   // ─── Circuit cible §1 — rapprochement ISA × Comptabilité ───────────────────
@@ -252,15 +264,20 @@ export const API_PERMISSIONS: Record<
   // La confirmation manuelle d'un rapprochement partiel reste comptable
   // (POST sur /confirmer, hérité du préfixe).
   '/api/comptabilite/rapprochement': {
-    roles: ['ADMINISTRATEUR', 'COMPTABILITE', 'TECHNIQUE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    // POST = lancer le rapprochement (acte comptable — peut déclencher
+    // EN_PAIEMENT sur correspondance conforme). GET = liste de contrôle
+    // lisible par TECHNIQUE (module comptabilite = CONSULTATION pour ce
+    // rôle — TECHNIQUE hors liste POST) et par DG/RS (MODIFICATION,
+    // matrice 14/12/2026). La confirmation manuelle d'un rapprochement
+    // partiel reste comptable (POST sur /confirmer, hérité du préfixe).
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
     only: ['GET', 'POST'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'COMPTABILITE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
     },
   },
   '/api/technique/import-isa': {
-    roles: ['ADMINISTRATEUR', 'TECHNIQUE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
   },
   // ─── Circuit cible §2 — DIC (demande d'informations complémentaires) ───────
   // POST = créer une DIC (médecin conseil) OU répondre à une DIC reçue
@@ -281,147 +298,153 @@ export const API_PERMISSIONS: Record<
     },
   },
   '/api/contrats': {
-    roles: ['ADMINISTRATEUR', 'COMPTABILITE', 'SANTE', 'PORTAIL_CLIENT', 'CONTACT_ENTREPRISE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE', 'PORTAIL_CLIENT', 'CONTACT_ENTREPRISE'],
     // GET/POST (racine) + PUT/DELETE ([id]) — PATCH n'est pas exporté.
+    // Matrice 14/12/2026 (module « societes » = MODIFICATION pour DG/RS) :
+    // création et rectification ouvertes ; la suppression reste admin.
     only: ['GET', 'POST', 'PUT', 'DELETE'],
     methods: {
-      POST: ['ADMINISTRATEUR'],
-      PUT: ['ADMINISTRATEUR'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+      PUT: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
       DELETE: ['ADMINISTRATEUR'],
       // SANTE, PORTAIL_CLIENT, CONTACT_ENTREPRISE : lecture seule (GET)
     },
   },
   '/api/appels-fonds': {
-    roles: ['ADMINISTRATEUR', 'COMPTABILITE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'COMPTABILITE'],
-      PUT: ['ADMINISTRATEUR', 'COMPTABILITE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
+      PUT: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
       DELETE: ['ADMINISTRATEUR'],
     },
   },
   '/api/portail': {
-    roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
+    // Matrice 14/12/2026 : module « portail » réservé à l'ADMINISTRATEUR —
+    // les rôles de service (Accueil, Technique, Comptabilité, Santé) sont
+    // retirés de la baseline (CONSULTATION héritée supprimée).
+    roles: ['ADMINISTRATEUR'],
     // POST = recherche de dossiers (sémantique lecture, utilisée par la vue
-    // portail et le chatbot pour tous les rôles internes). Seules GET/POST
+    // portail et le chatbot pour les rôles admis). Seules GET/POST
     // sont exportées par la route.
     only: ['GET', 'POST'],
   },
   '/api/upload': {
-    roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE'],
-    // SANTE exclu : upload réservé aux rôles opérationnels
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
+    // SANTE exclu : upload réservé aux rôles opérationnels (garde métier
+    // maintenue hors matrice)
   },
   '/api/reporting': {
     roles: ['ADMINISTRATEUR', 'COMPTABILITE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    // Matrice 14/12/2026 (module « reporting » = CONSULTATION pour DG et
+    // RS) : lecture seule au Edge — aucune écriture pour ces deux rôles.
+    readOnly: ['DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
   },
   '/api/technique/exclusions': {
     roles: ['ADMINISTRATEUR', 'TECHNIQUE', 'COMPTABILITE', 'ACCUEIL'],
-    readOnly: ['DIRECTION_GENERALE'],
+    readOnly: ['DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
     only: ['GET'],
   },
   '/api/technique/societes': {
-    roles: ['ADMINISTRATEUR', 'TECHNIQUE', 'SANTE', 'ACCUEIL', 'COMPTABILITE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'SANTE', 'ACCUEIL', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
     only: ['GET', 'POST'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'TECHNIQUE'],
-      PUT: ['ADMINISTRATEUR', 'TECHNIQUE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
+      PUT: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
       DELETE: ['ADMINISTRATEUR'],
       // SANTE, ACCUEIL, COMPTABILITE : lecture seule (GET)
     },
   },
   '/api/technique/baremes': {
-    roles: ['ADMINISTRATEUR', 'TECHNIQUE', 'ACCUEIL', 'COMPTABILITE'],
-    readOnly: ['DIRECTION_GENERALE'],
     // La route n'exporte que POST (création) — la lecture passe par /api/baremes.
+    // Matrice 14/12/2026 (module « technique » en MODIFICATION pour DG/RS) :
+    // création ouverte à la Direction Générale et au Responsable de service.
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'ACCUEIL', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
     only: ['POST'],
     methods: {
-      POST: ['ADMINISTRATEUR'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
       PUT: ['ADMINISTRATEUR'],
       DELETE: ['ADMINISTRATEUR'],
     },
   },
   '/api/assures': {
-    roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'PORTAIL_CLIENT', 'CONTACT_ENTREPRISE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE', 'PORTAIL_CLIENT', 'CONTACT_ENTREPRISE'],
     only: ['GET', 'POST', 'PUT', 'DELETE'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'TECHNIQUE'],
-      PUT: ['ADMINISTRATEUR', 'TECHNIQUE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
+      PUT: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
       DELETE: ['ADMINISTRATEUR', 'TECHNIQUE'],
       // SANTE, PORTAIL_CLIENT, CONTACT_ENTREPRISE : lecture seule (GET)
     },
   },
   '/api/assures/import': {
-    roles: ['ADMINISTRATEUR', 'TECHNIQUE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'TECHNIQUE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
     },
   },
   '/api/prestataires': {
-    roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE'],
     only: ['GET', 'POST', 'PUT', 'DELETE'],
     methods: {
-      // CRUD complet : Administrateur ET Service Technique (spécification
-      // « Gestion des prestataires »). ACCUEIL/COMPTABILITE/SANTE : lecture
-      // seule (GET). Contrôle serveur — jamais uniquement côté interface.
-      POST: ['ADMINISTRATEUR', 'TECHNIQUE'],
-      PUT: ['ADMINISTRATEUR', 'TECHNIQUE'],
+      // CRUD : Administrateur, Service Technique, DG et RS (module
+      // « prestataires » = MODIFICATION — matrice 14/12/2026).
+      // ACCUEIL/COMPTABILITE/SANTE : lecture seule (GET).
+      // Contrôle serveur — jamais uniquement côté interface.
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
+      PUT: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
       DELETE: ['ADMINISTRATEUR', 'TECHNIQUE'],
     },
   },
   '/api/prestataires/verifier-doublons': {
     // Contrôle de lecture réservé aux profils de saisie (avant enregistrement)
-    roles: ['ADMINISTRATEUR', 'TECHNIQUE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
   },
   '/api/prestataires/groupes': {
-    roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE'],
     // L'interface appelle GET (liste) et POST (création de groupe) — aucune
     // autre méthode n'est utilisée.
     only: ['GET', 'POST'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'TECHNIQUE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
     },
   },
   '/api/prestataires/societes/sync': {
-    roles: ['ADMINISTRATEUR', 'TECHNIQUE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
   },
   '/api/prestataires/societes': {
-    roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE'],
     only: ['GET', 'POST', 'PATCH', 'DELETE'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'TECHNIQUE'],
-      PATCH: ['ADMINISTRATEUR', 'TECHNIQUE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
+      PATCH: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
       DELETE: ['ADMINISTRATEUR'],
       // SANTE : lecture seule (GET)
     },
   },
   '/api/bot-messages': {
-    roles: ['ADMINISTRATEUR'],
+    // Matrice 14/12/2026 (module « configuration » = MODIFICATION pour DG et
+    // RS) : baseline ouverte à ces deux rôles — le niveau requis est appliqué
+    // par la matrice côté Node (GET → CONSULTATION, écritures →
+    // MODIFICATION). Rôles de service : fermés au Edge (plafond AUCUN).
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
   },
   '/api/bot-status': {
-    roles: ['ADMINISTRATEUR'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
   },
   '/api/email-mensuel': {
-    roles: ['ADMINISTRATEUR', 'ACCUEIL'],
-    readOnly: ['DIRECTION_GENERALE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'RESPONSABLE_SERVICE'],
     methods: {
       DELETE: ['ADMINISTRATEUR'],
     },
   },
   '/api/email-config': {
-    roles: ['ADMINISTRATEUR'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
   },
   // ─── Service de messagerie centralisé ────────────────────────────────────
   '/api/mail': {
-    roles: ['ADMINISTRATEUR'], // GET = logs et suivi des envois
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'], // GET = logs et suivi des envois
     methods: {
-      GET: ['ADMINISTRATEUR'],
+      GET: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
     },
   },
   '/api/mail/send': {
@@ -437,26 +460,25 @@ export const API_PERMISSIONS: Record<
     },
   },
   '/api/mail/dns-check': {
-    roles: ['ADMINISTRATEUR'], // GET = statut SPF / DKIM / DMARC du domaine
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'], // GET = statut SPF / DKIM / DMARC du domaine
   },
   '/api/alertes': {
-    roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
   },
   '/api/entreprise-contacts': {
-    roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'ACCUEIL'],
-      PUT: ['ADMINISTRATEUR', 'ACCUEIL'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'RESPONSABLE_SERVICE'],
+      PUT: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'RESPONSABLE_SERVICE'],
       DELETE: ['ADMINISTRATEUR'],
     },
   },
   '/api/societes': {
-    roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'CONTACT_ENTREPRISE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE', 'CONTACT_ENTREPRISE'],
     // PUT/PATCH non exportés par la route (POST/DELETE suffisent au CRUD).
     only: ['GET', 'POST', 'DELETE'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
       DELETE: ['ADMINISTRATEUR'],
       // SANTE, CONTACT_ENTREPRISE : lecture seule (GET)
     },
@@ -465,13 +487,14 @@ export const API_PERMISSIONS: Record<
     // Lecture : tous les rôles internes du circuit. Écriture : le SERVICE
     // TECHNIQUE est habilité à créer un nouveau barème (POST — nouvelle
     // version) et à rectifier un barème existant (PATCH — activer/désactiver)
-    // ; le retrait administratif (DELETE) reste réservé à l'administrateur.
-    roles: ['ADMINISTRATEUR', 'TECHNIQUE', 'ACCUEIL', 'COMPTABILITE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    // ; la Direction Générale et le Responsable de service suivent
+    // (module « technique » = MODIFICATION, matrice 14/12/2026) ; le retrait
+    // administratif (DELETE) reste réservé à l'administrateur.
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'ACCUEIL', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'TECHNIQUE'],
-      PUT: ['ADMINISTRATEUR', 'TECHNIQUE'],
-      PATCH: ['ADMINISTRATEUR', 'TECHNIQUE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
+      PUT: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
+      PATCH: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
       DELETE: ['ADMINISTRATEUR'],
     },
   },
@@ -481,14 +504,13 @@ export const API_PERMISSIONS: Record<
     roles: ['ADMINISTRATEUR', 'SANTE', 'ACCUEIL', 'TECHNIQUE', 'DIRECTION_GENERALE'],
   },
   '/api/sante/simuler-acte': {
-    roles: ['ADMINISTRATEUR', 'SANTE', 'ACCUEIL', 'TECHNIQUE'],
-    // DG : consultation du module Contrôle Santé — la simulation est un acte
-    // technique refusé (lecture seule).
-    readOnly: ['DIRECTION_GENERALE'],
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'SANTE', 'ACCUEIL', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
+    // Matrice 14/12/2026 (module « sante » = MODIFICATION pour DG et RS) :
+    // simulation d'acte ouverte à ces deux rôles.
   },
   '/api/sante/actes-assure': {
     roles: ['ADMINISTRATEUR', 'SANTE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    readOnly: ['DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
     only: ['GET'],
   },
   '/api/profil': {
@@ -503,29 +525,29 @@ export const API_PERMISSIONS: Record<
     roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'PORTAIL_CLIENT', 'CONTACT_ENTREPRISE', 'PRESTATAIRE', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
   },
   '/api/utilisateurs': {
-    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE'],
-    // DG posé en baseline COMPLÈTE (cahier : « Consulter et gérer les comptes
-    // utilisateurs selon les permissions accordées ») : le niveau requis est
-    // ensuite appliqué par la matrice côté Node — défaut DG = CONSULTATION
-    // (GET seul) ; écriture uniquement sur surcharge explicite de
-    // l'Administrateur système (MODIFICATION/ADMINISTRATION sur le module
-    // Gestion Utilisateurs). Les autres rôles restent refusés au Edge.
+    // Matrice 14/12/2026 (module « utilisateurs » = MODIFICATION pour DG et
+    // RS) : baseline COMPLÈTE pour la Direction Générale ET le Responsable de
+    // service — le niveau requis est appliqué par la matrice côté Node
+    // (GET → CONSULTATION, écritures → MODIFICATION ; défauts DG/RS =
+    // MODIFICATION). Les autres rôles restent refusés au Edge.
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
     methods: {
-      GET: ['ADMINISTRATEUR', 'DIRECTION_GENERALE'],
-      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE'],
-      PUT: ['ADMINISTRATEUR', 'DIRECTION_GENERALE'],
-      PATCH: ['ADMINISTRATEUR', 'DIRECTION_GENERALE'],
-      DELETE: ['ADMINISTRATEUR', 'DIRECTION_GENERALE'],
+      GET: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+      PUT: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+      PATCH: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+      DELETE: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
     },
   },
   '/api/historique-parametres': {
-    // Journal de Bord — DG : consultation des historiques (lecture seule).
+    // Journal de Bord — DG et RS : consultation des historiques (lecture
+    // seule ; la purge reste un acte d'ADMINISTRATION côté matrice).
     roles: ['ADMINISTRATEUR'],
-    readOnly: ['DIRECTION_GENERALE'],
+    readOnly: ['DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
   },
   '/api/entreprises': {
     roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
-    readOnly: ['DIRECTION_GENERALE'],
+    readOnly: ['DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
     only: ['GET'],
   },
   // ─── Aide & Prise en main — guides (cahier §1 et §2) ───────────────────────

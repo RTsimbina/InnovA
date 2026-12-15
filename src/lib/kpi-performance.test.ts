@@ -336,19 +336,36 @@ describe('Unité des délais : tous en JOURS', () => {
 // ─── Sécurité : périmètre résolu côté serveur ────────────────────────────────
 
 describe('resoudrePerimetreKpi (anti-usurpation d\u2019identité)', () => {
-  it('un collaborateur ne peut JAMAIS consulter un autre identifiant', () => {
+  it('un collaborateur de service est borné au service de SON rôle (matrice 14/12/2026)', () => {
+    // Module « kpi-collaborateurs » = MODIFICATION pour tous les rôles
+    // internes : le collaborateur consulte la performance de SON service,
+    // jamais celle des autres services (userId param inclus dans la borne).
     const r = resoudrePerimetreKpi('ACCUEIL', 'col1', 'col2');
-    expect(r.niveau).toBe('PERSONNEL');
-    expect(r.userIdEffective).toBe('col1'); // le paramètre est écrasé par le JWT
+    expect(r.niveau).toBe('SERVICE');
+    expect(r.serviceEffective).toBe('ACCUEIL');
+    expect(r.userIdEffective).toBe('col2');
+  });
+  it('chaque rôle de service est borné à SON service', () => {
+    expect(resoudrePerimetreKpi('TECHNIQUE', 't1', null).serviceEffective).toBe('TECHNIQUE');
+    expect(resoudrePerimetreKpi('COMPTABILITE', 'c1', null).serviceEffective).toBe('COMPTABILITE');
+    expect(resoudrePerimetreKpi('SANTE', 's1', null).serviceEffective).toBe('CONTROLE_MEDICAL');
+    // Aucune consultation croisée : l'identifiant d'un autre service reste
+    // dans la borne du service du rôle.
+    const r = resoudrePerimetreKpi('SANTE', 's1', 'c1');
+    expect(r.niveau).toBe('SERVICE');
+    expect(r.serviceEffective).toBe('CONTROLE_MEDICAL');
+    expect(r.userIdEffective).toBe('c1');
   });
   it('l\u2019administrateur accède au périmètre global', () => {
     const r = resoudrePerimetreKpi('ADMINISTRATEUR', 'admin1', 'col2');
     expect(r.niveau).toBe('GLOBAL');
     expect(r.userIdEffective).toBe('col2');
   });
-  it('sans identité, aucun accès personnel fonctionnel', () => {
+  it('sans identité, aucun accès fonctionnel (fail-closed)', () => {
     const r = resoudrePerimetreKpi('ACCUEIL', null, 'col2');
+    expect(r.niveau).toBe('PERSONNEL');
     expect(r.userIdEffective).toBeNull();
+    expect(r.serviceEffective).toBeNull();
   });
 });
 

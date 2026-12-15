@@ -87,51 +87,80 @@ export function estModulePermissionnable(key: string): boolean {
 // niveaux au-dessus du plafond avec un explicite « hors périmètre du rôle ».
 // Aucun module sans API n'est plafonné au-delà de MODIFICATION (l'effet est
 // alors la visibilité du menu — ex. Aide & Prise en main).
+//
+// ─── SOURCE : « Matrice des accès par défaut — InnovA » du 14/12/2026 ────────
+// Les plafonds sont ALIGNÉS sur la matrice finale (DG = Responsable de
+// service ; permissions + portail réservés à l'ADMINISTRATEUR ; ia / chat /
+// direction en CONSULTATION pour tous les non-admins ; kpi-collaborateurs en
+// MODIFICATION pour tous les rôles internes ; pare-feu financier intact :
+// comptabilite + reporting restent AUCUN pour SANTE, comptabilite AUCUN pour
+// ACCUEIL, reporting AUCUN pour ACCUEIL et TECHNIQUE). La même table, calquée
+// rôle par rôle, définit DEFAUTS_PAR_ROLE (permissions-utilisateur.ts) :
+// l'héritage du rôle est exactement le périmètre Edge — la surcharge sert à
+// RESTREINDRE un compte individuel, ou à ÉTENDRE « aide » pour un rôle de
+// service (seule cellule où le plafond dépasse le défaut : les guides restent
+// éditables par surcharge, modèle GuideAide).
 
 const C: NiveauPermission = 'CONSULTATION';
 const MOD: NiveauPermission = 'MODIFICATION';
 
+/** Ligne complète d'un rôle de direction (DG = Responsable de service). */
+const LIGNE_DIRECTION: Record<string, NiveauPermission> = {
+  direction: C, dossiers: MOD, import: MOD, technique: MOD,
+  comptabilite: MOD, reporting: C, assures: MOD, prestataires: MOD,
+  societes: MOD, sante: MOD,
+  utilisateurs: MOD, // baseline Edge complète — écritures par défaut (matrice)
+  permissions: 'AUCUN', // module réservé à l'ADMINISTRATEUR
+  configuration: MOD, journal: MOD, 'kpi-collaborateurs': MOD,
+  ia: C, chat: C,
+  portail: 'AUCUN', // module réservé à l'ADMINISTRATEUR
+  aide: MOD,
+};
+
 export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> = {
   ADMINISTRATEUR: {}, // vide = ADMINISTRATION partout (branche par défaut)
-  DIRECTION_GENERALE: {
-    direction: C, dossiers: C, import: C, technique: C, comptabilite: C,
-    reporting: C, assures: C, prestataires: C, societes: C, sante: C,
-    journal: C, 'kpi-collaborateurs': C, ia: C, chat: C,
-    utilisateurs: 'ADMINISTRATION', // baseline Edge complète (écritures possibles sur surcharge)
-    aide: MOD,
-    permissions: 'AUCUN', configuration: 'AUCUN', portail: 'AUCUN',
-  },
-  RESPONSABLE_SERVICE: {
-    'kpi-collaborateurs': C, aide: MOD,
-  },
+  DIRECTION_GENERALE: { ...LIGNE_DIRECTION },
+  RESPONSABLE_SERVICE: { ...LIGNE_DIRECTION },
   ACCUEIL: {
     import: MOD, dossiers: MOD, societes: MOD, sante: MOD,
     direction: C, technique: C, assures: C, prestataires: C,
-    portail: C, ia: C, chat: C, aide: MOD,
+    ia: C, chat: C,
+    aide: MOD, // extension par surcharge documentée (guides éditables — modèle GuideAide)
+    'kpi-collaborateurs': MOD,
     comptabilite: 'AUCUN', reporting: 'AUCUN', utilisateurs: 'AUCUN',
     permissions: 'AUCUN', configuration: 'AUCUN', journal: 'AUCUN',
+    portail: 'AUCUN',
   },
   TECHNIQUE: {
     technique: MOD, dossiers: MOD, assures: MOD, prestataires: MOD,
     societes: MOD, sante: MOD,
-    direction: C, comptabilite: C, portail: C, ia: C, chat: C, aide: MOD,
-    import: 'AUCUN', reporting: 'AUCUN', utilisateurs: 'AUCUN',
+    direction: C, comptabilite: C, import: C,
+    ia: C, chat: C,
+    aide: MOD, // extension par surcharge documentée (guides éditables — modèle GuideAide)
+    'kpi-collaborateurs': MOD,
+    reporting: 'AUCUN', utilisateurs: 'AUCUN',
     permissions: 'AUCUN', configuration: 'AUCUN', journal: 'AUCUN',
+    portail: 'AUCUN',
   },
   COMPTABILITE: {
     comptabilite: MOD, reporting: MOD, dossiers: MOD, societes: MOD,
-    direction: C, technique: C, assures: C, prestataires: C, sante: C,
-    portail: C, ia: C, chat: C, aide: MOD,
-    import: 'AUCUN', utilisateurs: 'AUCUN', permissions: 'AUCUN',
-    configuration: 'AUCUN', journal: 'AUCUN',
+    direction: C, technique: C, import: C, assures: C, prestataires: C, sante: C,
+    ia: C, chat: C,
+    aide: MOD, // extension par surcharge documentée (guides éditables — modèle GuideAide)
+    'kpi-collaborateurs': MOD,
+    utilisateurs: 'AUCUN', permissions: 'AUCUN',
+    configuration: 'AUCUN', journal: 'AUCUN', portail: 'AUCUN',
   },
   SANTE: {
     sante: MOD, dossiers: MOD,
-    assures: C, prestataires: C, societes: C, technique: C,
-    portail: C, ia: C, chat: C, aide: MOD,
-    direction: 'AUCUN', import: 'AUCUN', comptabilite: 'AUCUN',
-    reporting: 'AUCUN', utilisateurs: 'AUCUN', permissions: 'AUCUN',
-    configuration: 'AUCUN', journal: 'AUCUN',
+    assures: C, prestataires: C, societes: C, technique: C, import: C,
+    ia: C, chat: C,
+    aide: MOD, // extension par surcharge documentée (guides éditables — modèle GuideAide)
+    'kpi-collaborateurs': MOD,
+    direction: C,
+    comptabilite: 'AUCUN', reporting: 'AUCUN', utilisateurs: 'AUCUN',
+    permissions: 'AUCUN', configuration: 'AUCUN', journal: 'AUCUN',
+    portail: 'AUCUN',
   },
 };
 
