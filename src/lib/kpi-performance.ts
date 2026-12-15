@@ -626,11 +626,23 @@ export interface PerimetreKpi {
  *     service associé au compte (Utilisateur.serviceResponsable). La route
  *     échoue (fail-closed) si le rôle n'a pas de service associé ; tout
  *     paramètre service contradictoire est écrasé par celui du compte ;
- *   - collaborateurs internes → PERSONNEL : le collaborateur ne peut JAMAIS
- *     consulter un autre identifiant — tout paramètre utilisateur est écrasé
- *     par l'id du JWT (immunité contre manipulation d'URL/requête) ;
+ *   - collaborateurs de service (ACCUEIL / TECHNIQUE / COMPTABILITE / SANTE)
+ *     → SERVICE (matrice 14/12/2026 : module « kpi-collaborateurs » en
+ *     MODIFICATION pour tous les rôles internes) : la consultation est BORNÉE
+ *     au service du RÔLE (ACCUEIL → ACCUEIL, TECHNIQUE → TECHNIQUE,
+ *     COMPTABILITE → COMPTABILITE, SANTE → CONTROLE_MEDICAL) — jamais les
+ *     agrégats des autres services ni une consultation croisée
+ *     d'identifiants ; fail-closed sans identité (PERSONNEL → refus route) ;
  *   - rôles externes → jamais autorisés ( filtrés en amont par la matrice).
  */
+/** Service borné à chaque rôle de service (matrice KPI 14/12/2026). */
+const SERVICE_PAR_ROLE: Record<string, string> = {
+  ACCUEIL: 'ACCUEIL',
+  TECHNIQUE: 'TECHNIQUE',
+  COMPTABILITE: 'COMPTABILITE',
+  SANTE: 'CONTROLE_MEDICAL',
+};
+
 export function resoudrePerimetreKpi(
   role: string | null, userIdAuth: string | null, userIdParametre?: string | null,
   serviceResponsable?: string | null,
@@ -645,8 +657,9 @@ export function resoudrePerimetreKpi(
       serviceEffective: serviceResponsable ?? null,
     };
   }
-  if (userIdAuth && ['ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'].includes(role ?? '')) {
-    return { niveau: 'PERSONNEL', userIdEffective: userIdAuth, serviceEffective: null };
+  const serviceDuRole = SERVICE_PAR_ROLE[role ?? ''];
+  if (userIdAuth && serviceDuRole) {
+    return { niveau: 'SERVICE', userIdEffective: userIdParametre ?? null, serviceEffective: serviceDuRole };
   }
   return { niveau: 'PERSONNEL', userIdEffective: userIdAuth, serviceEffective: null };
 }

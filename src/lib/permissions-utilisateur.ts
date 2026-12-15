@@ -31,23 +31,29 @@ import { ORDRE_NIVEAU, niveauAuMoins } from './modules-permissionnables';
 export type { NiveauPermission };
 
 // ─── Défauts par rôle (héritage) ─────────────────────────────────────────────
-// TABLE DE VÉRITÉ dérivée du cahier des charges ET de la baseline Edge
-// (API_PERMISSIONS) : un défaut ne peut JAMAIS être INFÉRIEUR à ce que la
-// baseline autorise pour ce rôle sur ce module (invariant testé dans
-// permissions-utilisateur.test.ts — sinon un compte existant perdrait
+// TABLE DE VÉRITÉ — « Matrice des accès par défaut — InnovA » du 14/12/2026.
+// Formalisation EXPLICITE du niveau hérité du rôle en l'absence de surcharge :
+// chaque rôle interne porte les 19 modules (registre COMPLET — aucun module
+// implicite). L'entrée est aussi le plafond Edge du rôle (modules-
+// permissionnables.ts, PLAFONDS_PAR_ROLE — invariant testé) : l'héritage est
+// exactement le périmètre du pare-feu, et la surcharge ne sert qu'à
+// RESTREINDRE un compte individuel (ou étendre /api/aide pour les rôles de
+// service). Un défaut ne peut JAMAIS être INFÉRIEUR à ce que la baseline Edge
+// autorise pour ce rôle sur ce module (sinon un compte existant perdrait
 // l'accès à une API qui lui est ouverte aujourd'hui).
 
 const TOUS: NiveauPermission = 'ADMINISTRATION';
 const C: NiveauPermission = 'CONSULTATION';
 const M: NiveauPermission = 'MODIFICATION';
+const N: NiveauPermission = 'AUCUN';
 
-/** Niveau par défaut pour un rôle × module. 'AUCUN' si non listé. */
+/** Niveau par défaut pour un rôle × module. 'AUCUN' si rôle non listé. */
 export function niveauDefautRole(role: string, vue: string): NiveauPermission {
   const defauts = DEFAUTS_PAR_ROLE[role];
   return defauts?.[vue] ?? 'AUCUN';
 }
 
-const DEFAUTS_PAR_ROLE: Record<string, Partial<Record<string, NiveauPermission>>> = {
+export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> = {
   // ─── Administrateur système : administration complète de la plateforme ──
   ADMINISTRATEUR: {
     direction: TOUS,
@@ -70,112 +76,159 @@ const DEFAUTS_PAR_ROLE: Record<string, Partial<Record<string, NiveauPermission>>
     portail: TOUS,
     aide: TOUS,
   },
-  // ─── Direction Générale : vision transversale en consultation (§2) ───────
-  // Configuration Bots et Portail Client hors périmètre DG (§3 : « Non » /
-  // non listé) — extensibles par surcharge explicite de l'administrateur.
+  // ─── Direction Générale (matrice 14/12/2026 — colonne « Direction G. ») ──
+  // Pilotage transversal : dossiers/import/technique/comptabilite et gestion
+  // en MODIFICATION, reporting/direction/ia/chat en CONSULTATION, guides
+  // (« aide ») éditables. permissions + portail réservés à l'ADMINISTRATEUR.
+  // Le pare-feu Edge (readOnly retiré sur les modules M) et les gardes
+  // applicatives des routes restent la seconde barrière.
   DIRECTION_GENERALE: {
     direction: C,
-    dossiers: C,
-    import: C,
-    technique: C,
-    comptabilite: C,
-    reporting: C,
-    assures: C,
-    prestataires: C,
-    societes: C,
-    sante: C,
-    utilisateurs: C,
-    journal: C,
-    'kpi-collaborateurs': C,
-    ia: C,
-    chat: C,
-    aide: M, // §2 : DG « Consulter, créer, modifier et mettre à jour » les guides
-    permissions: 'AUCUN',
-    configuration: 'AUCUN',
-    portail: 'AUCUN',
-  },
-  // ─── Responsable de service : périmètre forcé côté serveur (R2 existant) ─
-  RESPONSABLE_SERVICE: {
-    // Workflow REÇU 2026-12 (Étape 4) : le responsable du service TECHNIQUE
-    // (R2, portée serviceResponsable='TECHNIQUE' vérifiée côté route)
-    // dispose du DISPATCHING — Table des Dossiers en MODIFICATION (assignation,
-    // transmissions, retours, rejet) et du module Technique (file de travail).
-    'kpi-collaborateurs': C,
     dossiers: M,
-    technique: M,
-    aide: C,
-    // Consultation de /api/kpis — même schéma que TECHNIQUE/COMPTABILITE :
-    // la route ne renvoie à ce rôle QUE la section de son service (scopage
-    // serveur serviceResponsable, fail-closed). La vue « Direction Générale »
-    // reste fermée (filtre par rôle + pare-feu Edge /api/direction).
-    direction: C,
-  },
-  // ─── Accueil ──────────────────────────────────────────────────────────────
-  ACCUEIL: {
     import: M,
-    dossiers: M,
-    societes: M,
-    // direction : AUCUN — le tableau de bord (même scopé) n'a aucun
-    // consommateur côté Accueil ; l'agrégat global reste ADMIN/DG.
-    technique: C, // lecture sociétés / barèmes / exclusions (baseline)
-    assures: C,
-    prestataires: C,
-    sante: M, // simulateur d'acte (POST baseline)
-    portail: C,
-    ia: C,
-    chat: C,
-    aide: C,
-  },
-  // ─── Service Technique ────────────────────────────────────────────────────
-  TECHNIQUE: {
     technique: M,
-    dossiers: M,
+    comptabilite: M,
+    reporting: C,
     assures: M,
     prestataires: M,
     societes: M,
-    // direction : consultation de /api/kpis — la route ne renvoie à ce rôle
-    // QUE la section de son périmètre (scopage serveur dans kpis/route.ts) ;
-    // les agrégats stratégiques DG ne quittent jamais le serveur.
-    direction: C,
-    comptabilite: C, // rapprochement ISA × Compta en lecture (baseline)
     sante: M,
-    portail: C,
+    utilisateurs: M,
+    permissions: N,
+    configuration: M,
+    journal: M,
+    'kpi-collaborateurs': M,
     ia: C,
     chat: C,
-    aide: C,
+    portail: N,
+    aide: M,
   },
-  // ─── Comptabilité ─────────────────────────────────────────────────────────
-  COMPTABILITE: {
-    comptabilite: M,
-    reporting: M,
-    dossiers: M,
-    societes: M,
-    // direction : consultation de /api/kpis — SEULEMENT la section
-    // comptabilité + finances par société (scopage serveur), pas les
-    // agrégats stratégiques DG ni la productivité inter-services.
+  // ─── Responsable de service (matrice 14/12/2026 — colonne « Resp. serv. »)
+  // PÉRIMÈTRE IDENTIQUE à la Direction Générale. Les gardes applicatives de
+  // service continuent de borner les ACTIONS côté routes : scopage KPI à son
+  // service (R2 — fail-closed sans serviceResponsable), dispatching
+  // technique borné au service TECHNIQUE, réponse DIC gardée par la route.
+  RESPONSABLE_SERVICE: {
     direction: C,
-    technique: C, // sociétés / barèmes / exclusions en lecture (baseline)
+    dossiers: M,
+    import: M,
+    technique: M,
+    comptabilite: M,
+    reporting: C,
+    assures: M,
+    prestataires: M,
+    societes: M,
+    sante: M,
+    utilisateurs: M,
+    permissions: N,
+    configuration: M,
+    journal: M,
+    'kpi-collaborateurs': M,
+    ia: C,
+    chat: C,
+    portail: N,
+    aide: M,
+  },
+  // ─── Accueil (matrice 14/12/2026 — colonne « Accueil ») ──────────────────
+  // Réception : import + dossiers + sociétés + santé en MODIFICATION,
+  // technique/assurés/prestataires en CONSULTATION, tableau de bord
+  // (« direction ») en CONSULTATION scopée (branche dédiée /api/kpis).
+  // Finance (comptabilite/reporting) et configuration fermées.
+  ACCUEIL: {
+    direction: C,
+    dossiers: M,
+    import: M,
+    technique: C,
+    comptabilite: N,
+    reporting: N,
     assures: C,
     prestataires: C,
-    sante: C, // actes-assure en lecture (baseline)
-    portail: C,
+    societes: M,
+    sante: M,
+    utilisateurs: N,
+    permissions: N,
+    configuration: N,
+    journal: N,
+    'kpi-collaborateurs': M,
     ia: C,
     chat: C,
+    portail: N,
     aide: C,
   },
-  // ─── Contrôle Santé ───────────────────────────────────────────────────────
-  // Aucun accès aux vues financières (comptabilite / reporting / direction
-  // via /api/kpis) — pare-feu maintenu (règle stricte api-permissions).
-  SANTE: {
+  // ─── Service Technique (matrice 14/12/2026 — colonne « Tech. ») ──────────
+  // Analyse : technique + dossiers + assurés + prestataires + sociétés +
+  // santé en MODIFICATION, import/comptabilite en CONSULTATION (lecture du
+  // circuit), finance fermée. Tableau de bord en CONSULTATION scopée.
+  TECHNIQUE: {
+    direction: C,
+    dossiers: M,
+    import: C,
+    technique: M,
+    comptabilite: C,
+    reporting: N,
+    assures: M,
+    prestataires: M,
+    societes: M,
     sante: M,
-    dossiers: M, // PATCH limité au contrôle médical (garde applicative A-03/R3)
+    utilisateurs: N,
+    permissions: N,
+    configuration: N,
+    journal: N,
+    'kpi-collaborateurs': M,
+    ia: C,
+    chat: C,
+    portail: N,
+    aide: C,
+  },
+  // ─── Comptabilité (matrice 14/12/2026 — colonne « Compta. ») ─────────────
+  // Finance : comptabilite + reporting en MODIFICATION, dossiers + sociétés
+  // en MODIFICATION, circuit (technique/import) en CONSULTATION, santé en
+  // CONSULTATION (lecture actes). Configuration fermée.
+  COMPTABILITE: {
+    direction: C,
+    dossiers: M,
+    import: C,
+    technique: C,
+    comptabilite: M,
+    reporting: M,
+    assures: C,
+    prestataires: C,
+    societes: M,
+    sante: C,
+    utilisateurs: N,
+    permissions: N,
+    configuration: N,
+    journal: N,
+    'kpi-collaborateurs': M,
+    ia: C,
+    chat: C,
+    portail: N,
+    aide: C,
+  },
+  // ─── Contrôle Santé (matrice 14/12/2026 — colonne « Contrôle Santé ») ────
+  // Analyse médicale : sante + dossiers en MODIFICATION, circuit en
+  // CONSULTATION, tableau de bord (« direction ») en CONSULTATION scopée
+  // SANS montants (branches /api/kpis dédiées — pare-feu financier maintenu :
+  // comptabilite + reporting fermés, jamais de montant au Contrôle Santé).
+  SANTE: {
+    direction: C,
+    dossiers: M,
+    import: C,
+    technique: C,
+    comptabilite: N,
+    reporting: N,
     assures: C,
     prestataires: C,
     societes: C,
-    technique: C,
-    portail: C,
+    sante: M,
+    utilisateurs: N,
+    permissions: N,
+    configuration: N,
+    journal: N,
+    'kpi-collaborateurs': M,
     ia: C,
     chat: C,
+    portail: N,
     aide: C,
   },
 };
@@ -283,15 +336,18 @@ export function vueDeRoute(pathname: string): string | null {
  * « gèrent les paramètres et fonctionnalités » du module — définition du
  * cahier). En lecture elles restent CONSULTATION quand le module est
  * consultable (journal), ADMINISTRATION pour la configuration des bots.
+ *
+ * Matrice 14/12/2026 : le module « configuration » est porté à MODIFICATION
+ * pour la Direction Générale et le Responsable de service — les routes de
+ * configuration bots passent donc au régime STANDARD (GET → CONSULTATION,
+ * écritures → MODIFICATION) et quittent cette table ; le plafond Edge
+ * (PLAFONDS_PAR_ROLE) continue de fermer le module aux rôles de service.
+ * Le paramétrage KPI (objectifs, seuils) et la purge du Journal de Bord
+ * restent des actes d'ADMINISTRATION.
  */
 const ROUTES_ADMINISTRATION: Record<string, { lecture: NiveauPermission; ecriture: NiveauPermission }> = {
   '/api/kpi/objectifs': { lecture: C, ecriture: 'ADMINISTRATION' },
   '/api/kpi/seuils': { lecture: C, ecriture: 'ADMINISTRATION' },
-  '/api/bot-messages': { lecture: 'ADMINISTRATION', ecriture: 'ADMINISTRATION' },
-  '/api/bot-status': { lecture: 'ADMINISTRATION', ecriture: 'ADMINISTRATION' },
-  '/api/email-config': { lecture: 'ADMINISTRATION', ecriture: 'ADMINISTRATION' },
-  '/api/mail/dns-check': { lecture: 'ADMINISTRATION', ecriture: 'ADMINISTRATION' },
-  '/api/mail': { lecture: 'ADMINISTRATION', ecriture: 'ADMINISTRATION' },
   '/api/historique-parametres': { lecture: C, ecriture: 'ADMINISTRATION' },
 };
 

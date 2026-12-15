@@ -170,6 +170,24 @@ export async function GET(request: NextRequest) {
         { status: 403 },
       );
     }
+    // ─── Matrice 14/12/2026 (module « direction » = CONSULTATION pour tous) ──
+    // Branches scopées SANS MONTANT pour Accueil et le Contrôle Santé : le
+    // pare-feu financier reste intégral (aucun montant ne quitte le serveur
+    // pour ces deux rôles ; les agrégats globaux — direction, finances
+    // consolidées, parSociete, productivité inter-services — ne leur sont
+    // JAMAIS envoyés, quel que soit l'outillage côté client, scopage serveur
+    // et non masquage).
+    if (info.role === "ACCUEIL") {
+      return NextResponse.json({
+        reception: payload.reception,
+        productivite: payload.productivite.filter((p) => p.service === "ACCUEIL"),
+      });
+    }
+    if (info.role === "SANTE") {
+      return NextResponse.json({
+        productivite: payload.productivite.filter((p) => p.service === "CONTROLE_MEDICAL"),
+      });
+    }
     return NextResponse.json(payload);
   } catch (error) {
     console.error("Error fetching KPIs:", error);

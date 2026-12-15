@@ -208,7 +208,9 @@ describe('Permissions serveur par rôle de démonstration', () => {
     // DIC adressées au service médical / directeur médical.
     expect(perm('/api/dic', 'POST', r)).toBe(true);
     expect(perm('/api/kpi/ma-performance', 'GET', r)).toBe(true);
-    expect(perm('/api/kpis', 'GET', r)).toBe(false); // indicateurs financiers
+    // Matrice 14/12/2026 : tableau de bord consultable SANS montants (branche
+    // scopée réception/productivité — pare-feu financier maintenu côté route).
+    expect(perm('/api/kpis', 'GET', r)).toBe(true);
     expect(perm('/api/reporting', 'GET', r)).toBe(false);
     expect(perm('/api/appels-fonds', 'POST', r)).toBe(false);
     expect(perm('/api/comptabilite/import-suivi', 'POST', r)).toBe(false);
@@ -216,25 +218,29 @@ describe('Permissions serveur par rôle de démonstration', () => {
     expect(perm('/api/utilisateurs', 'GET', r)).toBe(false);
   });
 
-  it('DIRECTION_GENERALE : consultation transversale (dossiers, utilisateurs, reporting), écritures et paramétrage refusés', () => {
+  it('DIRECTION_GENERALE : gestion des flux en MODIFICATION (matrice 14/12/2026), paramétrage KPI reste admin', () => {
     const r: RoleType = 'DIRECTION_GENERALE';
     expect(perm('/api/kpi/performance', 'GET', r)).toBe(true);
     expect(perm('/api/kpi/export', 'GET', r)).toBe(true);
     expect(perm('/api/kpi/alertes', 'GET', r)).toBe(true);
     expect(perm('/api/kpi/ma-performance', 'GET', r)).toBe(true);
     expect(perm('/api/profil', 'GET', r)).toBe(true); // A-08
-    // Deux niveaux d'administration (cahier §2) : la DG consulte les modules
-    // du circuit, du registre et du journal — en LECTURE SEULE (readOnly).
+    // Deux niveaux d'administration : la DG consulte les modules de vision
+    // (reporting, direction) en LECTURE SEULE (readOnly) et GÈRE les flux
+    // (dossiers, utilisateurs, configuration) en MODIFICATION — matrice
+    // 14/12/2026, readOnly retiré sur les modules M.
     expect(perm('/api/dossiers', 'GET', r)).toBe(true);
+    expect(perm('/api/dossiers', 'POST', r)).toBe(true);
     expect(perm('/api/utilisateurs', 'GET', r)).toBe(true);
+    expect(perm('/api/utilisateurs', 'POST', r)).toBe(true);
     expect(perm('/api/reporting', 'GET', r)).toBe(true);
-    // …les écritures restent refusées au Edge, et le paramétrage reste admin :
-    expect(perm('/api/dossiers', 'POST', r)).toBe(false);
-    expect(perm('/api/kpi/objectifs', 'POST', r)).toBe(false); // paramétrage : admin seul
-    expect(perm('/api/bot-status', 'GET', r)).toBe(false);     // configuration : admin seul
+    expect(perm('/api/reporting', 'POST', r)).toBe(false); // vision = CONSULTATION
+    expect(perm('/api/portail', 'GET', r)).toBe(false);    // module réservé à l'admin
+    // …le paramétrage KPI reste admin :
+    expect(perm('/api/kpi/objectifs', 'POST', r)).toBe(false);
   });
 
-  it('RESPONSABLE_SERVICE : KPI de son service + DISPATCHING technique (workflow REÇU 2026-12), pas de gestion globale', () => {
+  it('RESPONSABLE_SERVICE : KPI de son service + DISPATCHING technique, périmètre de direction (matrice 14/12/2026)', () => {
     const r: RoleType = 'RESPONSABLE_SERVICE';
     expect(perm('/api/kpi/performance', 'GET', r)).toBe(true);
     expect(perm('/api/kpi/alertes', 'GET', r)).toBe(true);
@@ -244,13 +250,13 @@ describe('Permissions serveur par rôle de démonstration', () => {
     // applicative serviceResponsable côté route) consulte et dispatch les dossiers.
     expect(perm('/api/dossiers', 'GET', r)).toBe(true);
     expect(perm('/api/dossiers', 'PATCH', r)).toBe(true);
-    // Tableau de bord KPI de son service (scopage serveur) — alimente la vue
-    // Technique qui héberge la file de dispatching.
+    // Matrice 14/12/2026 (identique à la DG) : gestion des dossiers et des
+    // comptes en MODIFICATION, tableau de bord scopé à son service.
+    expect(perm('/api/dossiers', 'POST', r)).toBe(true);
+    expect(perm('/api/utilisateurs', 'GET', r)).toBe(true);
     expect(perm('/api/kpis', 'GET', r)).toBe(true);
-    // Pas de gestion globale : utilisateurs, paramétrage KPI, création de dossiers.
-    expect(perm('/api/utilisateurs', 'GET', r)).toBe(false);
+    // Le paramétrage KPI reste un acte d'ADMINISTRATION :
     expect(perm('/api/kpi/objectifs', 'POST', r)).toBe(false);
-    expect(perm('/api/dossiers', 'POST', r)).toBe(false);
   });
 
   it('PORTAIL_CLIENT : lecture de SES données, aucune écriture métier', () => {
