@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { checkAuth } from "@/lib/authorize";
-import { verifierPlafondAnnuel, fenetreAnnuelle } from "@/lib/plafond-check";
+import { verifierPlafondAnnuel, fenetreAnnuelle, PLAFOND_INDIVIDUEL_ANNUEL } from "@/lib/plafond-check";
 import { logAuditOperation, getUserInfoFromRequest } from '@/lib/audit-log';
 import { enNombre, egaux, superieurA, sommer, superieurOuEgal } from "@/lib/money";
 import { trouverBaremeValide } from "@/lib/baremes-validite";
@@ -14,6 +14,7 @@ import {
   RAPPROCHEMENT_CORRESPONDANCES,
   RAPPROCHEMENT_STATUTS,
   ROLES_DISPATCH_TECHNIQUE,
+  dossierStatutLabel,
 } from '@/lib/statuts';
 import { synchroniserEtapes, synchroniserEtapeControleMedical } from '@/lib/kpi-etapes';
 import { dossierUpdateSchema } from "@/lib/validation";
@@ -35,6 +36,28 @@ const ROLES_PREUVE_PAIEMENT = ['ADMINISTRATEUR', 'COMPTABILITE'];
 const ROLES_EXCLUSION = ['ADMINISTRATEUR', 'SANTE'];
 /** Rôles autorisés à modifier le montant validé (décision médicale / finance). */
 const ROLES_MONTANT_VALIDE = ['ADMINISTRATEUR', 'SANTE', 'COMPTABILITE'];
+
+/**
+ * Responsables de chaque ÉTAPE du circuit (audit 2026-12 §8 — verrouillage
+ * transmetteur) : un rôle hors des responsables de l'étape courante ne peut
+ * PAS modifier un dossier — ni transition, ni champ métier (contrôle côté
+ * serveur, un appel API direct ne contourne pas l'interface). Après chaque
+ * transmission le transmetteur SORT des responsables de l'étape suivante ;
+ * les retours nommés (RETOURNE_*) et la réorientation DCI rétablissent les
+ * droits du destinataire ; l'ADMINISTRATEUR reste en supervision partout.
+ */
+const RESPONSABLES_ETAPE: Record<string, string[]> = {
+  RECU: ['ACCUEIL', 'ADMINISTRATEUR'],
+  EN_ANALYSE: ['SANTE', 'ADMINISTRATEUR'],
+  VALIDE: ['TECHNIQUE', 'RESPONSABLE_SERVICE', 'COMPTABILITE', 'ADMINISTRATEUR'],
+  RETOURNE_GESTIONNAIRE: ['TECHNIQUE', 'RESPONSABLE_SERVICE', 'ADMINISTRATEUR'],
+  RETOURNE_DIRECTEUR_MEDICAL: ['SANTE', 'ADMINISTRATEUR'],
+  TRANSMIS_DCI_COMPTA: ['SANTE', 'TECHNIQUE', 'RESPONSABLE_SERVICE', 'ADMINISTRATEUR'],
+  EN_COMPTABILITE: ['COMPTABILITE', 'ADMINISTRATEUR'],
+  EN_PAIEMENT: ['COMPTABILITE', 'ADMINISTRATEUR'],
+  PAYE: ['COMPTABILITE', 'ADMINISTRATEUR'],
+  REJETE: ['ADMINISTRATEUR'],
+};
 
 export async function PATCH(
   request: NextRequest,
@@ -91,7 +114,12 @@ export async function PATCH(
       techniqueAssigneeId !== undefined ||
       retourDestinataireId !== undefined ||
       retourMotif !== undefined;
-    if (dispatchDemande && (!userRole || !ROLES_DISPATCH_TECHNIQUE.includes(userRole))) {
+    // Réorientation Comptabilité → DCI (audit §6.2) : la COMPTABILITE porte
+    // elle-même les champs de transmission (destinataire nommé + motif) pour
+    // la transition EN_COMPTABILITE → TRANSMIS_DCI_COMPTA — exception à la
+    // garde de dispatch réservée au service technique.
+    const reorientationCompta = statut === 'TRANSMIS_DCI_COMPTA' && userRole === 'COMPTABILITE';
+    if (dispatchDemande && !reorientationCompta && (!userRole || !ROLES_DISPATCH_TECHNIQUE.includes(userRole))) {
       return NextResponse.json(
         { erreur: "Seuls le responsable du service TECHNIQUE (rôles TECHNIQUE / RESPONSABLE_SERVICE portée TECHNIQUE) et l'administrateur peuvent assigner un collaborateur technique ou retourner un dossier." },
         { status: 403 }
@@ -252,12 +280,24 @@ export async function PATCH(
 
     const existing = await db.dossier.findUnique({
       where: { id },
-      include: { societe: true },
+      include: { societe: true, santeAssignee: true, techniqueAssignee: true, retourDestinataire: true },
     });
 
     if (!existing) {
       return NextResponse.json({ erreur: "Dossier introuvable" }, { status: 404 });
     }
+
+    const compteVersLabel: Record<string, string> = {};
+    const ajouterCompte = (u: { id: string; nom: string; role: string } | null | undefined) => {
+      if (u?.id) compteVersLabel[u.id] = `${u.nom} (${u.role})`;
+    };
+    ajouterCompte(existing.santeAssignee);
+    ajouterCompte(existing.techniqueAssignee);
+    ajouterCompte(existing.retourDestinataire);
+    const libelleCompte = (compteId: string | null | undefined): string | null => {
+      if (!compteId) return null;
+      return compteVersLabel[compteId] ?? null;
+    };
 
     // ─── Refonte espaces de travail — garde de périmètre nominatif (§7) ──────
     // Un dossier affecté nommément n'est modifiable que par son affectataire
@@ -278,15 +318,22 @@ export async function PATCH(
       );
     }
 
-    // ─── Workflow REÇU 2026-12 — verrouillage post-transmission (Étape 1) ────
-    // Règle fondamentale : après transmission au contrôle médical, l'ACCUEIL
-    // perd le droit de modifier le dossier — contrôle CÔTÉ SERVEUR (un appel
-    // API direct ne contourne pas l'interface). Seul le dossier RECU reste
-    // actionnable par l'accueil (transmission RECU → EN_ANALYSE / rejet à
-    // réception) ; l'ADMINISTRATEUR n'est pas borné par ce verrou.
-    if (userRole === 'ACCUEIL' && existing.statut !== 'RECU') {
+    // ─── Audit 2026-12 §8 — verrou transmetteur GÉNÉRALISÉ ─────────────────
+    // Règle fondamentale : après chaque transmission/réaffectation qui
+    // transfère la responsabilité d'un dossier, le transmetteur ne peut plus
+    // modifier les enregistrements du dossier — contrôle CÔTÉ SERVEUR (un
+    // appel API direct ne contourne pas l'interface). Le rôle demandeur doit
+    // appartenir aux responsables de l'étape COURANTE : l'ACCUEIL est verrouillé
+    // dès que le dossier quitte REÇU (workflow REÇU 2026-12, Étape 1), le
+    // service TECHNIQUE dès EN_COMPTABILITE, le médecin dès la validation,
+    // la Direction Générale (consultation) partout. Les retours nommés
+    // (RETOURNE_*) et la réorientation DCI rétablissent les droits du
+    // destinataire du retour ; l'ADMINISTRATEUR reste en supervision.
+    if (userRole && !RESPONSABLES_ETAPE[existing.statut]?.includes(userRole)) {
       return NextResponse.json(
-        { erreur: "Dossier transmis : le service ACCUEIL ne peut plus le modifier. Seul le service actuellement responsable du traitement peut agir (contrôle côté backend)." },
+        { erreur: userRole === 'ACCUEIL'
+          ? "Dossier transmis : le service ACCUEIL ne peut plus le modifier. Seul le service actuellement responsable du traitement peut agir (contrôle côté backend)."
+          : `Dossier en étape « ${dossierStatutLabel(existing.statut)} » : votre rôle (${userRole}) n'est pas responsable de cette étape — modification verrouillée côté backend (verrou transmetteur).` },
         { status: 403 }
       );
     }
@@ -375,7 +422,9 @@ export async function PATCH(
     // Les champs retour* sans transition de retour sont refusés (aucune
     // modification confuse du dossier).
     const retourDemande =
-      statutEffectif === 'RETOURNE_GESTIONNAIRE' || statutEffectif === 'RETOURNE_DIRECTEUR_MEDICAL';
+      statutEffectif === 'RETOURNE_GESTIONNAIRE' ||
+      statutEffectif === 'RETOURNE_DIRECTEUR_MEDICAL' ||
+      statutEffectif === 'TRANSMIS_DCI_COMPTA';
     if (retourDemande) {
       const motifRetour = (retourMotif ?? '').trim();
       if (motifRetour.length < 10) {
@@ -388,7 +437,9 @@ export async function PATCH(
         return NextResponse.json(
           { erreur: statutEffectif === 'RETOURNE_GESTIONNAIRE'
             ? "Le destinataire du retour (gestionnaire de portefeuille, service TECHNIQUE) doit être nommé."
-            : "Le destinataire du retour (directeur médical, service CONTRÔLE MÉDICAL) doit être nommé." },
+            : statutEffectif === 'RETOURNE_DIRECTEUR_MEDICAL'
+            ? "Le destinataire du retour (directeur médical, service CONTRÔLE MÉDICAL) doit être nommé."
+            : "Le destinataire DCI (directeur médical ou gestionnaire de portefeuille) doit être nommé pour la réorientation." },
           { status: 400 }
         );
       }
@@ -396,10 +447,18 @@ export async function PATCH(
         where: { id: retourDestinataireId },
         select: { id: true, nom: true, role: true, actif: true },
       });
-      const roleAttendu = statutEffectif === 'RETOURNE_GESTIONNAIRE' ? 'TECHNIQUE' : 'SANTE';
-      if (!destinataire || !destinataire.actif || destinataire.role !== roleAttendu) {
+      const rolesAttendus = statutEffectif === 'RETOURNE_GESTIONNAIRE'
+        ? ['TECHNIQUE']
+        : statutEffectif === 'RETOURNE_DIRECTEUR_MEDICAL'
+        ? ['SANTE']
+        // Réorientation DCI : directeur médical OU gestionnaire de portefeuille.
+        : ['SANTE', 'TECHNIQUE'];
+      ajouterCompte(destinataire);
+      if (!destinataire || !destinataire.actif || !rolesAttendus.includes(destinataire.role)) {
         return NextResponse.json(
-          { erreur: `Le destinataire du retour doit être un utilisateur actif du service ${roleAttendu === 'TECHNIQUE' ? 'TECHNIQUE (gestionnaire de portefeuille)' : 'CONTRÔLE MÉDICAL (directeur médical)'}.` },
+          { erreur: statutEffectif === 'TRANSMIS_DCI_COMPTA'
+            ? 'Le destinataire DCI doit être un utilisateur actif du service CONTRÔLE MÉDICAL (directeur médical) ou TECHNIQUE (gestionnaire de portefeuille).'
+            : `Le destinataire du retour doit être un utilisateur actif du service ${rolesAttendus[0] === 'TECHNIQUE' ? 'TECHNIQUE (gestionnaire de portefeuille)' : 'CONTRÔLE MÉDICAL (directeur médical)'}.` },
           { status: 400 }
         );
       }
@@ -425,6 +484,7 @@ export async function PATCH(
           { status: 400 }
         );
       }
+      ajouterCompte(medecin);
       const statutPourAffectation = statutEffectif ?? existing.statut;
       if (statutPourAffectation !== 'EN_ANALYSE') {
         return NextResponse.json(
@@ -449,6 +509,7 @@ export async function PATCH(
           { status: 400 }
         );
       }
+      ajouterCompte(assigne);
       const statutPourAssignation = statutEffectif ?? existing.statut;
       if (statutPourAssignation !== 'VALIDE') {
         return NextResponse.json(
@@ -584,7 +645,7 @@ export async function PATCH(
 
           // Bloquer si plafond épuisé
           if (!plafondResult.autorise &&
-              ['ASSURE_INACTIF', 'PLAFOND_ACTE_ATTEINT', 'PLAFOND_GLOBAL_ATTEINT', 'PRESTATAIRE_INACTIF'].includes(plafondResult.raison)) {
+              ['ASSURE_INACTIF', 'PLAFOND_ACTE_ATTEINT', 'PLAFOND_INDIVIDUEL_ATTEINT', 'PLAFOND_GLOBAL_ATTEINT', 'PRESTATAIRE_INACTIF'].includes(plafondResult.raison)) {
             return NextResponse.json({ erreur: `Transition bloquée : ${plafondResult.message}`,
                 plafondAtteint: true,
                 plafondDetails: plafondResult.details,
@@ -663,7 +724,9 @@ export async function PATCH(
       commentaireStatut.push(
         statutEffectif === 'RETOURNE_GESTIONNAIRE'
           ? `Retour au gestionnaire de portefeuille — motif : ${motifRetour}`
-          : `Retour au directeur médical — motif : ${motifRetour}`,
+          : statutEffectif === 'RETOURNE_DIRECTEUR_MEDICAL'
+          ? `Retour au directeur médical — motif : ${motifRetour}`
+          : `Réorientation vers la DCI par la comptabilité — destinataire nommé — motif : ${motifRetour}`,
       );
     }
 
@@ -703,7 +766,7 @@ export async function PATCH(
           dateReception: existing.dateReception, // BIZ-2 : fenêtre = année de réception
         });
         if (!plafondRecheck.autorise &&
-            ['PLAFOND_ACTE_ATTEINT', 'PLAFOND_GLOBAL_ATTEINT', 'MONTANT_DEPASSE_RELIQUAT'].includes(plafondRecheck.raison)) {
+            ['PLAFOND_ACTE_ATTEINT', 'PLAFOND_INDIVIDUEL_ATTEINT', 'PLAFOND_GLOBAL_ATTEINT', 'MONTANT_DEPASSE_RELIQUAT'].includes(plafondRecheck.raison)) {
           return NextResponse.json(
             { erreur: `Modification bloquée : ${plafondRecheck.message}`, plafondAtteint: true, plafondDetails: plafondRecheck.details },
             { status: 422 }
@@ -792,6 +855,36 @@ export async function PATCH(
       );
     }
 
+    // ─── Audit 2026-12 §11 — responsables ancien/nouveau pour l'historique ──
+    // Chaque entrée de transition porte désormais le responsable AVANT l'action
+    // et le responsable APRÈS (destinataire de l'étape suivante), en clair :
+    // "Nom (RÔLE)". Les comptes concernés (actuels + nouveaux affectataires)
+    // sont résolus en une seule requête.
+    const responsablePourStatut = (statut: string, affectations: {
+      santeAssigneeId: string | null;
+      techniqueAssigneeId: string | null;
+      retourDestinataireId: string | null;
+    }): string | null => {
+      if (statut === 'EN_ANALYSE') return libelleCompte(affectations.santeAssigneeId);
+      if (statut === 'VALIDE') return libelleCompte(affectations.techniqueAssigneeId);
+      if (['RETOURNE_GESTIONNAIRE', 'RETOURNE_DIRECTEUR_MEDICAL', 'TRANSMIS_DCI_COMPTA'].includes(statut)) {
+        return libelleCompte(affectations.retourDestinataireId);
+      }
+      return null; // étapes de service (comptabilité…) sans responsable nommé
+    };
+    const responsablePrecedent = responsablePourStatut(existing.statut, {
+      santeAssigneeId: existing.santeAssigneeId,
+      techniqueAssigneeId: existing.techniqueAssigneeId,
+      retourDestinataireId: existing.retourDestinataireId,
+    });
+    const responsableSuivant = statutEffectif
+      ? responsablePourStatut(statutEffectif, {
+          santeAssigneeId: santeAssigneeId !== undefined ? (santeAssigneeId || null) : existing.santeAssigneeId,
+          techniqueAssigneeId: techniqueAssigneeId !== undefined ? (techniqueAssigneeId || null) : existing.techniqueAssigneeId,
+          retourDestinataireId: retourDestinataireId !== undefined ? (retourDestinataireId || null) : existing.retourDestinataireId,
+        })
+      : null;
+
     // ─── Historique ────────────────────────────────────────────────────────
     // P3 : parse tolérant centralisé (historique-dossier.ts) — les entrées
     // vénérables atypiques sont préservées, jamais écartées du re-merge.
@@ -809,6 +902,9 @@ export async function PATCH(
           ? commentaireStatut.join(' ; ')
           : 'Changement de statut',
         ...(userId ? { userId } : {}),
+        ...(userRole ? { auteurRole: userRole } : {}),
+        ...(responsablePrecedent ? { responsablePrecedent } : {}),
+        ...(responsableSuivant ? { responsableSuivant } : {}),
       }));
     } else if (commentaireStatut.length > 0) {
       // Circuit cible : une PRIORITÉ seule ou une EXCLUSION PARTIELLE (sans
@@ -896,6 +992,38 @@ export async function PATCH(
                 ?? (d.montantEligible ? enNombre(d.montantEligible) : null)
                 ?? d.montantReclame),
           );
+          // ─── Audit 2026-12 §12 — plafond annuel INDIVIDUEL (3 500 000 Ar
+          // par bénéficiaire) : consommation TOUS actes confondus du
+          // bénéficiaire, même fenêtre/année et mêmes statuts consommateurs —
+          // le plafond familial (3 500 000 × nb bénéficiaires) n'est JAMAIS
+          // mutualisé : chaque bénéficiaire consomme son propre plafond.
+          const dossiersIndividu = await tx.dossier.findMany({
+            where: {
+              assureId: assureId || existing.assureId,
+              societeId: existing.societeId,
+              dateReception: { gte: fenetreTx.debut, lte: fenetreTx.fin },
+              statut: { in: ['EN_ANALYSE', 'VALIDE', 'EN_COMPTABILITE', 'EN_PAIEMENT', 'PAYE'] },
+              id: { not: id },
+            },
+            select: { montantPaye: true, montantValide: true, montantEligible: true, montantReclame: true },
+          });
+          const consommeIndividu = sommer(
+            dossiersIndividu.map(d =>
+              d.montantPaye ?? d.montantValide
+                ?? (d.montantEligible ? enNombre(d.montantEligible) : null)
+                ?? d.montantReclame),
+          );
+          const contributionIndividu = (transitionEntreeConsommation || transitionValide)
+            ? Math.max(
+                montantEligibleEffectif ?? (enNombre(existing.montantReclame) ?? 0),
+                enNombre(montantValide ?? existing.montantValide) ?? 0,
+              )
+            : (enNombre(existing.montantPaye ?? nouveauMontantValide ?? montantEligibleEffectif ?? existing.montantReclame) ?? 0);
+          if (superieurOuEgal(consommeIndividu.plus(contributionIndividu), PLAFOND_INDIVIDUEL_ANNUEL)) {
+            throw new Error(
+              'PLAFOND_ATTEINT_TRANSACTION: Plafond annuel individuel (3 500 000 Ar par bénéficiaire) atteint',
+            );
+          }
           if (transitionEntreeConsommation || transitionValide) {
             // ─── BIZ-1 : contrôle sur le montant EFFECTIVEMENT consommé ──
             // Après la transition, le dossier consomme le montant restant
@@ -1067,6 +1195,39 @@ export async function PATCH(
           message: `${sujetDossier} a été rejeté définitivement — le dossier est clôturé, l'intégralité de l'historique est conservée.`,
           commentaire: motifRejetEffectif,
         });
+      } else if (statutEffectif === 'TRANSMIS_DCI_COMPTA') {
+        // Réorientation Comptabilité → DCI (audit §6.2) : notification du
+        // destinataire nommé (directeur médical ou gestionnaire de portefeuille).
+        await creerNotifications(tx, {
+          ...baseNotification,
+          destinataireIds: [retourDestinataireId],
+          type: NOTIFICATION_TYPES.TRANSMISSION,
+          titre: 'Dossier transmis à la DCI par la Comptabilité',
+          message: `${sujetDossier} vous est transmis par la Comptabilité pour traitement (DCI).`,
+          commentaire: (retourMotif ?? '').trim(),
+        });
+      } else if (statutEffectif === 'EN_PAIEMENT') {
+        // Audit §10 : le passage EN_PAIEMENT (rapprochement ISA × Compta
+        // confirmé) est notifié au créateur et au collaborateur technique.
+        await creerNotifications(tx, {
+          ...baseNotification,
+          destinataireIds: [existing.createurId, existing.techniqueAssigneeId],
+          type: NOTIFICATION_TYPES.PAIEMENT_EN_COURS,
+          titre: 'Dossier en cours de paiement',
+          message: `${sujetDossier} est entré dans le circuit de paiement (rapprochement ISA × Comptabilité confirmé).`,
+          commentaire: commentaireStatut.join(' ; ') || null,
+        });
+      } else if (statutEffectif === 'PAYE') {
+        // Audit §10 : la confirmation du paiement est notifiée au créateur et
+        // au collaborateur technique (l'expéditeur est exclu automatiquement).
+        await creerNotifications(tx, {
+          ...baseNotification,
+          destinataireIds: [existing.createurId, existing.techniqueAssigneeId],
+          type: NOTIFICATION_TYPES.PAIEMENT_CONFIRME,
+          titre: 'Paiement du dossier confirmé',
+          message: `${sujetDossier} est réglé — paiement confirmé par la comptabilité.`,
+          commentaire: commentaireStatut.join(' ; ') || null,
+        });
       } else if (retourDemande && statutEffectif) {
         // Retour pour correction : notification du destinataire nommé.
         await creerNotifications(tx, {
@@ -1078,6 +1239,20 @@ export async function PATCH(
             : 'Dossier retourné par le service Technique (avis du directeur médical attendu)',
           message: `${sujetDossier} vous est retourné pour correction / informations complémentaires.`,
           commentaire: (retourMotif ?? '').trim(),
+        });
+      }
+
+      // Audit §10 : une exclusion PARTIELLE (dossier conservé en analyse) est
+      // notifiée au créateur du dossier — l'exclusion TOTALE est déjà couverte
+      // par la notification REJET.
+      if (exclusionDemandee && statutEffectif !== 'REJETE') {
+        await creerNotifications(tx, {
+          ...baseNotification,
+          destinataireIds: [existing.createurId],
+          type: NOTIFICATION_TYPES.EXCLUSION,
+          titre: 'Exclusion partielle enregistrée',
+          message: `${sujetDossier} — exclusion partielle enregistrée par le contrôle médical (montant exclu : ${enNombre(updateData.montantExclu as never) ?? 0} Ar).`,
+          commentaire: (motifExclusion ?? '').trim() || null,
         });
       }
 

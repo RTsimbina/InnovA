@@ -329,9 +329,10 @@ export const API_PERMISSIONS: Record<
     only: ['GET', 'POST'],
   },
   '/api/upload': {
-    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
-    // SANTE exclu : upload réservé aux rôles opérationnels (garde métier
-    // maintenue hors matrice)
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE', 'SANTE'],
+    // SANTE (ré)autorisé (audit 2026-12) : le médecin-conseil joint ses
+    // propres pièces à une réponse/décision DIC (la route /api/dic/.../reponse
+    // accepte des pièces déposées via /api/upload).
   },
   '/api/reporting': {
     roles: ['ADMINISTRATEUR', 'COMPTABILITE'],
@@ -355,13 +356,15 @@ export const API_PERMISSIONS: Record<
     },
   },
   '/api/technique/baremes': {
-    // La route n'exporte que POST (création) — la lecture passe par /api/baremes.
-    // Matrice 14/12/2026 (module « technique » en MODIFICATION pour DG/RS) :
-    // création ouverte à la Direction Générale et au Responsable de service.
+    // La route n'exporte que POST — CALCUL de prévisualisation du formulaire
+    // de dossier (audit 2026-12 : c'est une étape de CRÉATION de dossier, pas
+    // un acte d'administration des barèmes). ACCUEIL et COMPTABILITE —
+    // principaux créateurs de dossiers — sont donc admis à POSTER (le 403
+    // silencieux qui privait le formulaire de sa carte de calcul est corrigé).
     roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'ACCUEIL', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
     only: ['POST'],
     methods: {
-      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'],
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'COMPTABILITE'],
       PUT: ['ADMINISTRATEUR'],
       DELETE: ['ADMINISTRATEUR'],
     },

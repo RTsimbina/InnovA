@@ -18,7 +18,7 @@ import { Textarea } from '@/components/ui/textarea';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
-import { Ban, Undo2, Stethoscope } from 'lucide-react';
+import { Ban, Undo2, Stethoscope, ArrowRightLeft } from 'lucide-react';
 
 interface UtilisateurAnnuaire { id: string; nom: string; email: string; role: string }
 
@@ -72,13 +72,14 @@ export function DialogRejet({
   );
 }
 
-/** Dialogue RETOUR — destinataire nommé (annuaire) + motif obligatoire. */
+/** Dialogue RETOUR / RÉORIENTATION DCI — destinataire nommé (annuaire) + motif obligatoire. */
 export function DialogRetour({
   ouvert, cible, onClose, onConfirm,
 }: {
   ouvert: boolean;
-  /** 'RETOURNE_GESTIONNAIRE' (annuaire TECHNIQUE) | 'RETOURNE_DIRECTEUR_MEDICAL' (annuaire SANTE). */
-  cible: 'RETOURNE_GESTIONNAIRE' | 'RETOURNE_DIRECTEUR_MEDICAL';
+  /** RETOURNE_GESTIONNAIRE (TECHNIQUE) | RETOURNE_DIRECTEUR_MEDICAL (SANTE) |
+   *  TRANSMIS_DCI_COMPTA (réorientation Comptabilité → destinataire SANTE ou TECHNIQUE). */
+  cible: 'RETOURNE_GESTIONNAIRE' | 'RETOURNE_DIRECTEUR_MEDICAL' | 'TRANSMIS_DCI_COMPTA';
   onClose: () => void;
   onConfirm: (destinataireId: string, motif: string) => void;
 }) {
@@ -93,25 +94,48 @@ export function DialogRetour({
     setDestinataireId('');
     setMotif('');
     setChargement(true);
-    fetch(`/api/annuaire?role=${cible === 'RETOURNE_GESTIONNAIRE' ? 'TECHNIQUE' : 'SANTE'}`)
-      .then((r) => (r.ok ? r.json() : { utilisateurs: [] }))
-      .then((d) => setUtilisateurs(Array.isArray(d.utilisateurs) ? d.utilisateurs : []))
+    // Annuaire par service cible : TECHNIQUE (gestionnaire de portefeuille),
+    // SANTE (directeur médical) — la réorientation DCI accepte les deux
+    // services (directeur médical OU gestionnaire de portefeuille).
+    const roles = cible === 'RETOURNE_GESTIONNAIRE'
+      ? ['TECHNIQUE']
+      : cible === 'RETOURNE_DIRECTEUR_MEDICAL'
+      ? ['SANTE']
+      : ['TECHNIQUE', 'SANTE'];
+    Promise.all(roles.map((r) =>
+      fetch(`/api/annuaire?role=${r}`)
+        .then((res) => (res.ok ? res.json() : { utilisateurs: [] }))
+        .catch(() => ({ utilisateurs: [] })),
+    ))
+      .then((reponses) =>
+        setUtilisateurs(reponses.flatMap((d) => (Array.isArray(d.utilisateurs) ? d.utilisateurs : []))),
+      )
       .catch(() => toast.error('Annuaire indisponible', { description: 'Impossible de charger les destinataires.' }))
       .finally(() => setChargement(false));
   }, [ouvert, cible]);
 
   const estGestionnaire = cible === 'RETOURNE_GESTIONNAIRE';
+  const estDci = cible === 'TRANSMIS_DCI_COMPTA';
+  const titre = estDci
+    ? 'Transmettre à la DCI'
+    : estGestionnaire
+    ? 'Retour au gestionnaire de portefeuille'
+    : 'Retour au directeur médical';
 
   return (
     <Dialog open={ouvert} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            <Undo2 className="h-4 w-4 text-violet-600" />
-            Retour {estGestionnaire ? 'au gestionnaire de portefeuille' : 'au directeur médical'}
+            {estDci
+              ? <ArrowRightLeft className="h-4 w-4 text-indigo-600" />
+              : <Undo2 className="h-4 w-4 text-violet-600" />}
+            {titre}
           </DialogTitle>
           <DialogDescription>
-            {estGestionnaire
+            {estDci
+              ? 'Le dossier est réorienté vers la DCI — destinataire nommé (directeur médical ou gestionnaire de portefeuille). Il ne sera plus modifiable par la Comptabilité après transmission.'
+              : estGestionnaire
               ? 'Le dossier revient au gestionnaire de portefeuille nommé (service Technique) pour correction ou informations complémentaires.'
               : 'Le dossier revient au directeur médical nommé (service Contrôle médical) pour avis ou décision complémentaire.'}{' '}
             Commentaire et destinataire sont obligatoires ; une notification lui est envoyée.
@@ -119,8 +143,8 @@ export function DialogRetour({
         </DialogHeader>
         <div className="space-y-3">
           <Select value={destinataireId} onValueChange={setDestinataireId} disabled={chargement}>
-            <SelectTrigger className="h-9 text-xs" aria-label="Destinataire du retour">
-              <SelectValue placeholder={chargement ? 'Chargement…' : 'Destinataire du retour'} />
+            <SelectTrigger className="h-9 text-xs" aria-label={estDci ? 'Destinataire DCI' : 'Destinataire du retour'}>
+              <SelectValue placeholder={chargement ? 'Chargement…' : (estDci ? 'Destinataire DCI' : 'Destinataire du retour')} />
             </SelectTrigger>
             <SelectContent>
               {utilisateurs.map((u) => (
@@ -133,9 +157,11 @@ export function DialogRetour({
           <Textarea
             value={motif}
             onChange={(e) => setMotif(e.target.value)}
-            placeholder="Corrections attendues / informations complémentaires (10 caractères minimum)"
+            placeholder={estDci
+              ? 'Motif de la réorientation vers la DCI (10 caractères minimum)'
+              : 'Corrections attendues / informations complémentaires (10 caractères minimum)'}
             rows={4}
-            aria-label="Motif du retour"
+            aria-label={estDci ? 'Motif de la réorientation' : 'Motif du retour'}
           />
         </div>
         <div className="flex justify-end gap-2">
@@ -145,7 +171,7 @@ export function DialogRetour({
             disabled={!valide}
             onClick={() => onConfirm(destinataireId, motif.trim())}
           >
-            Retourner le dossier
+            {estDci ? 'Transmettre à la DCI' : 'Retourner le dossier'}
           </Button>
         </div>
       </DialogContent>

@@ -69,7 +69,7 @@ const allNavItems: { key: View; label: string; icon: typeof LayoutDashboard; bad
   { key: 'dossiers', label: 'Table des Dossiers', icon: FileText, section: 'PILOTAGE', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE'] },
   // Vue Kanban SUPPRIMÉE (circuit cible) — la vue Liste + le détail dossier
   // sont les seules voies de consultation et de changement de statut.
-  { key: 'technique', label: 'Outils Technique', icon: Wrench, section: 'TRAITEMENT', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'] },
+  { key: 'technique', label: 'Service Technique', icon: Wrench, section: 'TRAITEMENT', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'] },
   { key: 'comptabilite', label: 'Outils Comptabilité', icon: Calculator, section: 'TRAITEMENT', roles: ['ADMINISTRATEUR', 'COMPTABILITE'] },
   { key: 'reporting', label: 'Reporting', icon: FileBarChart, section: 'FINANCE', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE'] },
 

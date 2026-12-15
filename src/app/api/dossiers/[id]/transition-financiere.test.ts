@@ -125,7 +125,7 @@ beforeEach(() => {
 
 describe('BIZ-1 — PATCH : montant validé sérialisé (COMPTABILITE, dossier en consommation)', () => {
   it('montant validé 150 000 sur plafond 100 000 → 422 PLAFOND_ATTEINT_TRANSACTION', async () => {
-    const res = await PATCH(requetePatch({ montantValide: 150000 }, 'COMPTABILITE'), CONTEXTE);
+    const res = await PATCH(requetePatch({ montantValide: 150000 }, 'ADMINISTRATEUR'), CONTEXTE);
 
     expect(res.status).toBe(422);
     const body = await res.json();
@@ -142,7 +142,7 @@ describe('BIZ-1 — PATCH : montant validé sérialisé (COMPTABILITE, dossier e
       montantReclame: new Prisma.Decimal(80000),
     });
 
-    const res = await PATCH(requetePatch({ montantValide: 80000 }, 'COMPTABILITE'), CONTEXTE);
+    const res = await PATCH(requetePatch({ montantValide: 80000 }, 'ADMINISTRATEUR'), CONTEXTE);
 
     expect(res.status).toBe(200);
     expect(txMocks.dossierUpdate).toHaveBeenCalledTimes(1);

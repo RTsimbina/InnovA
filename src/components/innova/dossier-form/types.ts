@@ -21,21 +21,48 @@ export interface PlafondAnnuelInfo {
     consommeGlobal?: number;
     plafondGlobal?: number;
     reliquatGlobal?: number;
+    consommeIndividuel?: number;
+    plafondIndividuel?: number;
+    reliquatIndividuel?: number;
     nbActesIdentiques?: number;
     tauxCouverture?: number;
   };
   alertes: { type: string; message: string }[];
 }
 
-export interface CalculResult {
-  bareme: string;
+/** Barème renvoyé par l'API — plafond sérialisé en chaîne (Decimal Prisma). */
+export interface BaremeInfo {
+  prestation: string;
   tauxCouverture: number;
-  plafond: number;
+  plafond: number | string;
+  description?: string | null;
+  id?: string;
+  version?: number;
+}
+
+/**
+ * Réponse de POST /api/technique/baremes — alignée sur la structure RÉELLE
+ * de l'API (audit 2026-12 §13) : le barème est un OBJET, plafondAtteint est
+ * porté par `calcul`, et les montants proviennent du moteur centralisé
+ * (partAssureur = prise en charge autorisée après plafond).
+ */
+export interface CalculResult {
+  societe?: { id: string; nom: string };
+  bareme: BaremeInfo | null;
   calcul: {
-    montantRembourse: number;
-    ticketModerateur: number;
+    montantReclame?: number;
+    montantCouvert?: number | null;
+    tauxCouverture?: number;
+    /** Décomposition du moteur central (calcul-remboursement). */
+    priseEnChargeTheorique?: number | null;
+    partContractuelleAssure?: number | null;
+    partAssureur?: number | null;
+    depassementPlafond?: number | null;
+    montantRembourse: number | null;
+    ticketModerateur: number | null;
+    plafondAtteint?: boolean;
   };
-  plafondAtteint: boolean;
+  plafondAtteint?: boolean;
   explication: string;
   plafondAnnuel?: PlafondAnnuelInfo;
 }
@@ -52,6 +79,13 @@ export const JUSTIF_LABELS: Record<string, string> = Object.fromEntries(
   TYPES_JUSTIFICATIF.map((t) => [t.valeur, t.label])
 );
 
-export function formatAr(amount: number) {
-  return amount.toLocaleString('fr-FR') + ' Ar';
+/**
+ * Format Ariary défensif (audit 2026-12 §13) : valeurs nulles, absentes ou
+ * non numériques (ex : Decimal sérialisé en chaîne) sont gérées sans lever —
+ * un montant indisponible affiche « — » au lieu de casser la page.
+ */
+export function formatAr(amount: number | string | null | undefined): string {
+  const n = typeof amount === 'string' ? Number(amount) : amount;
+  if (n == null || typeof n !== 'number' || !Number.isFinite(n)) return '—';
+  return n.toLocaleString('fr-FR') + ' Ar';
 }

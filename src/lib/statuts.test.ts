@@ -33,11 +33,11 @@ function assertReferentielStatutValide(liste: { valeur: string; label: string; b
 }
 
 describe('Statuts — Dossier', () => {
-  it('contient les 9 statuts du workflow dans l\'ordre (workflow REÇU 2026-12 : retours)', () => {
+  it('contient les 10 statuts du workflow dans l\'ordre (retours + réorientation DCI)', () => {
     expect(DOSSIER_STATUT_VALEURS).toEqual([
       'RECU', 'EN_ANALYSE', 'VALIDE',
       'RETOURNE_GESTIONNAIRE', 'RETOURNE_DIRECTEUR_MEDICAL',
-      'EN_COMPTABILITE', 'EN_PAIEMENT', 'PAYE', 'REJETE',
+      'EN_COMPTABILITE', 'TRANSMIS_DCI_COMPTA', 'EN_PAIEMENT', 'PAYE', 'REJETE',
     ]);
   });
 
@@ -110,10 +110,20 @@ describe('Statuts — Dossier', () => {
     expect(roleAutoriseTransitionDossier('VALIDE', 'REJETE', 'TECHNIQUE')).toBe(true);
     expect(roleAutoriseTransitionDossier('VALIDE', 'REJETE', 'SANTE')).toBe(false);
     expect(roleAutoriseTransitionDossier('VALIDE', 'REJETE', 'ACCUEIL')).toBe(false);
-    // La comptabilité ne rejette pas : plus de transitions → REJETE depuis
-    // EN_COMPTABILITE / EN_PAIEMENT (matrice).
-    expect(transitionDossierAutorisee('EN_COMPTABILITE', 'REJETE')).toBe(false);
-    expect(transitionDossierAutorisee('EN_PAIEMENT', 'REJETE')).toBe(false);
+    // Audit 2026-12 §6.3 : la comptabilité PEUT rejeter un dossier (motif
+    // obligatoire, garde serveur) — transitions RÉINTRODUITES depuis
+    // EN_COMPTABILITE / EN_PAIEMENT, réservées aux rôles comptables.
+    expect(transitionDossierAutorisee('EN_COMPTABILITE', 'REJETE')).toBe(true);
+    expect(transitionDossierAutorisee('EN_PAIEMENT', 'REJETE')).toBe(true);
+    expect(roleAutoriseTransitionDossier('EN_COMPTABILITE', 'REJETE', 'COMPTABILITE')).toBe(true);
+    expect(roleAutoriseTransitionDossier('EN_COMPTABILITE', 'REJETE', 'TECHNIQUE')).toBe(false);
+    // Audit 2026-12 §6.2 : réorientation Comptabilité → DCI (destinataire
+    // nommé) et trois issues pour le destinataire DCI.
+    expect(roleAutoriseTransitionDossier('EN_COMPTABILITE', 'TRANSMIS_DCI_COMPTA', 'COMPTABILITE')).toBe(true);
+    expect(roleAutoriseTransitionDossier('EN_COMPTABILITE', 'TRANSMIS_DCI_COMPTA', 'TECHNIQUE')).toBe(false);
+    expect(roleAutoriseTransitionDossier('TRANSMIS_DCI_COMPTA', 'EN_ANALYSE', 'SANTE')).toBe(true);
+    expect(roleAutoriseTransitionDossier('TRANSMIS_DCI_COMPTA', 'VALIDE', 'TECHNIQUE')).toBe(true);
+    expect(roleAutoriseTransitionDossier('TRANSMIS_DCI_COMPTA', 'VALIDE', 'SANTE')).toBe(false);
   });
 
   it('libellés et badges avec fallback sûr pour valeur inconnue', () => {

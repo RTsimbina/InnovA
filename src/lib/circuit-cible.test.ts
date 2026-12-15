@@ -178,7 +178,7 @@ describe('Circuit cible — machine à états : entrée en paiement vs règlemen
     // au cœur du circuit — la chaîne principale reste inchangée.
     expect(DOSSIER_STATUT_VALEURS).toEqual(statut === 'PAYE'
       ? ['RECU', 'EN_ANALYSE', 'VALIDE', 'RETOURNE_GESTIONNAIRE', 'RETOURNE_DIRECTEUR_MEDICAL',
-         'EN_COMPTABILITE', 'EN_PAIEMENT', 'PAYE', 'REJETE']
+         'EN_COMPTABILITE', 'TRANSMIS_DCI_COMPTA', 'EN_PAIEMENT', 'PAYE', 'REJETE']
       : DOSSIER_STATUT_VALEURS);
   });
 
@@ -227,7 +227,11 @@ describe('Circuit cible — machine à états : entrée en paiement vs règlemen
       // responsable TECHNIQUE depuis VALIDE est désormais permis (motif
       // obligatoire, garde serveur) — sources autorisées : RECU (accueil),
       // EN_ANALYSE (médecin), VALIDE (technique).
-      expect(transitionDossierAutorisee(statut, 'REJETE')).toBe(['RECU', 'EN_ANALYSE', 'VALIDE'].includes(statut));
+      // Audit 2026-12 §6.3 : le rejet par la COMPTABILITÉ depuis
+      // EN_COMPTABILITE / EN_PAIEMENT est désormais permis (motif obligatoire,
+      // garde serveur) — sources autorisées : RECU, EN_ANALYSE, VALIDE,
+      // EN_COMPTABILITE, EN_PAIEMENT.
+      expect(transitionDossierAutorisee(statut, 'REJETE')).toBe(['RECU', 'EN_ANALYSE', 'VALIDE', 'EN_COMPTABILITE', 'EN_PAIEMENT', 'TRANSMIS_DCI_COMPTA'].includes(statut));
     }
     // Les retours pour correction ne peuvent pas partir d'un dossier déjà en comptabilité.
     expect(transitionDossierAutorisee('EN_COMPTABILITE', 'RETOURNE_GESTIONNAIRE')).toBe(false);

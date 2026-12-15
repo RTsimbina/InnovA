@@ -28,6 +28,7 @@ import {
   RAPPROCHEMENT_ANOMALIES,
 } from '@/lib/statuts';
 import { parserHistorique, serialiserHistorique, validerEntreeHistorique } from '@/lib/historique-dossier';
+import { creerNotifications, NOTIFICATION_TYPES } from '@/lib/notifications';
 
 export type Correspondance =
   (typeof RAPPROCHEMENT_CORRESPONDANCES)[keyof typeof RAPPROCHEMENT_CORRESPONDANCES];
@@ -193,6 +194,9 @@ export async function executerRapprochement(opts: {
           montantCompta: true,
           referenceCompta: true,
           historique: true,
+          beneficiaire: true,
+          createurId: true,
+          techniqueAssigneeId: true,
         },
       });
       if (!frais) return null;
@@ -284,6 +288,17 @@ export async function executerRapprochement(opts: {
         await tx.rapprochementLigne.update({
           where: { id: ligneFinale.id },
           data: { statutDossierApres: 'EN_PAIEMENT' },
+        });
+        // Audit 2026-12 §10 : le passage automatique EN_PAIEMENT est notifié
+        // au créateur et au collaborateur technique — DANS la transaction
+        // (échec non bloquant ; l'expéditeur AUTO n'existe pas).
+        await creerNotifications(tx, {
+          destinataireIds: [frais.createurId, frais.techniqueAssigneeId],
+          type: NOTIFICATION_TYPES.PAIEMENT_EN_COURS,
+          titre: 'Dossier en cours de paiement',
+          message: `Dossier ${frais.numeroDossier} — ${frais.beneficiaire} est entré dans le circuit de paiement (rapprochement ISA × Comptabilité confirmé).`,
+          dossierId: frais.id,
+          numeroDossier: frais.numeroDossier,
         });
         statutApres = 'EN_PAIEMENT';
       } else if (

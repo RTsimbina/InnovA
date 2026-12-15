@@ -33,6 +33,10 @@ export const NOTIFICATION_TYPES = {
   DECISION_DIC: 'DECISION_DIC',
   /** Dossier validé (médical, DIC ou technique) — transmission au circuit. */
   VALIDATION: 'VALIDATION',
+  /** Paiement en cours — entrée dans le circuit de règlement (comptabilité). */
+  PAIEMENT_EN_COURS: 'PAIEMENT_EN_COURS',
+  /** Paiement confirmé — règlement exécuté (montant, date, référence). */
+  PAIEMENT_CONFIRME: 'PAIEMENT_CONFIRME',
   /** Exclusion partielle enregistrée (montant + motif). */
   EXCLUSION: 'EXCLUSION',
   /** Dossier rejeté définitivement. */

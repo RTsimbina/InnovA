@@ -287,6 +287,11 @@ const ROUTE_VUES: Array<{ prefixe: string; vue: string }> = [
   { prefixe: '/api/import', vue: 'import' },
   { prefixe: '/api/email-mensuel', vue: 'import' },
   { prefixe: '/api/kpis', vue: 'direction' },
+  // Prévisualisation barème/plafond du formulaire de dossier (audit 2026-12) :
+  // étape de CRÉATION de dossier → module « dossiers » (ACCUEIL et COMPTABILITE
+  // sont en MODIFICATION sur ce module) — PAS le module « technique »
+  // (consulter les outils technique ≠ calculer un dossier).
+  { prefixe: '/api/technique/baremes', vue: 'dossiers' },
   { prefixe: '/api/technique', vue: 'technique' },
   { prefixe: '/api/baremes', vue: 'technique' },
   { prefixe: '/api/comptabilite', vue: 'comptabilite' },

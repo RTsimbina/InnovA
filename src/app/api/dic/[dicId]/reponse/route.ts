@@ -10,7 +10,7 @@ import {
   DIC_STATUTS,
 } from '@/lib/statuts';
 import { parserHistorique, serialiserHistorique, validerEntreeHistorique } from '@/lib/historique-dossier';
-import { verifierPlafondAnnuel, fenetreAnnuelle } from "@/lib/plafond-check";
+import { verifierPlafondAnnuel, fenetreAnnuelle, PLAFOND_INDIVIDUEL_ANNUEL } from "@/lib/plafond-check";
 import { trouverBaremeValide } from "@/lib/baremes-validite";
 import { sommer, superieurOuEgal, enNombre } from "@/lib/money";
 import { synchroniserEtapes } from '@/lib/kpi-etapes';
@@ -247,6 +247,27 @@ export async function POST(
             if (superieurOuEgal(consomme.plus(maxConsommable), baremeTx.plafond)) {
               throw new Error(
                 `PLAFOND_ATTEINT_TRANSACTION: Plafond ${dossierCourant.typeDossier} atteint lors de la décision DIC`,
+              );
+            }
+            // ─── Audit 2026-12 §12 — plafond annuel INDIVIDUEL (3 500 000 Ar
+            // par bénéficiaire) : TOUS actes confondus, même fenêtre/statuts.
+            const dossiersIndividu = await tx.dossier.findMany({
+              where: {
+                assureId: dossierCourant.assureId,
+                societeId: dossierCourant.societeId,
+                dateReception: { gte: fenetreTx.debut, lte: fenetreTx.fin },
+                statut: { in: ['EN_ANALYSE', 'VALIDE', 'EN_COMPTABILITE', 'EN_PAIEMENT', 'PAYE'] },
+                id: { not: id },
+              },
+              select: { montantPaye: true, montantValide: true, montantEligible: true, montantReclame: true },
+            });
+            const consommeIndividu = sommer(dossiersIndividu.map((d) =>
+              d.montantPaye ?? d.montantValide
+                ?? (d.montantEligible ? enNombre(d.montantEligible) : null)
+                ?? d.montantReclame));
+            if (superieurOuEgal(consommeIndividu.plus(maxConsommable), PLAFOND_INDIVIDUEL_ANNUEL)) {
+              throw new Error(
+                'PLAFOND_ATTEINT_TRANSACTION: Plafond annuel individuel (3 500 000 Ar par bénéficiaire) atteint lors de la décision DIC',
               );
             }
           }

@@ -58,7 +58,10 @@ export async function GET(request: NextRequest) {
       identite.serviceResponsable = moi.serviceResponsable;
     }
 
-    // ─── Consultation pure (DG / Administrateur) ────────────────────────────
+    // ─── Consultation pure (DG / Administrateur) + ACCUEIL (audit 2026-12 §9)
+    // ACCUEIL est exclu de l'espace commun de traitement : son espace de
+    // réception/création/affectation reste la vue Accueil — le tableau de
+    // bord lui renvoie le bandeau espaceReception, sans file de traitement.
     if (!possedeFileTravail(identite)) {
       return NextResponse.json({
         consultation: true,
@@ -66,7 +69,7 @@ export async function GET(request: NextRequest) {
         kpis: { assignes: 0, enAttente: 0, enCours: 0, retournes: 0, traites: 0, rejetes: 0, transmis: 0 },
         dicEnAttente: 0,
         peutDispatcher: false,
-        espaceReception: false,
+        espaceReception: identite.role === "ACCUEIL",
       });
     }
 

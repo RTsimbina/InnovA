@@ -193,9 +193,11 @@ describe('TechniqueView — caractérisation', () => {
     // d'onglet de dispatching ici.
     expect(screen.queryByRole('tab', { name: /Dossiers à traiter/ })).not.toBeInTheDocument();
 
-    // Les 4 onglets d'OUTILS métier réellement distincts restent.
+    // Les 3 onglets d'OUTILS métier réellement distincts restent ; l'onglet
+    // « Calcul du Ticket Modérateur » est SUPPRIMÉ (audit 2026-12 §17 : doublon
+    // exact du simulateur d'actes de la vue Contrôle Santé).
     expect(screen.getByRole('tab', { name: /Sociétés/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Calcul/ })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /Calcul/ })).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Import/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Exclusions/ })).toBeInTheDocument();
 
@@ -226,42 +228,6 @@ describe('TechniqueView — caractérisation', () => {
     expect(screen.getByText('Hospitalisation')).toBeInTheDocument();
     expect(screen.getByText('80%')).toBeInTheDocument();
     expect(screen.getByText('chambre privée')).toBeInTheDocument();
-  });
-
-  it('onglet Calcul : calcule le ticket modérateur (taux 80 %, plafond 100 000)', async () => {
-    const user = userEvent.setup();
-    stubFetch();
-    render(<TechniqueView />);
-
-    await user.click(screen.getByRole('tab', { name: /Calcul/ }));
-
-    // Sélection société
-    await user.click(screen.getByLabelText('Société'));
-    await user.click(await screen.findByRole('option', { name: 'CNAPS' }));
-
-    // Sélection prestation
-    await user.click(screen.getByLabelText('Type de prestation'));
-    await user.click(await screen.findByRole('option', { name: 'Hospitalisation' }));
-
-    // P2-04 : sélection assuré — le calcul backend exige sa consommation annuelle
-    await user.click(screen.getByLabelText('Assuré'));
-    await user.click(await screen.findByRole('option', { name: /Jean RAKOTO/ }));
-
-    // Montant réclamé
-    await user.type(screen.getByLabelText('Montant réclamé (Ar)'), '100000');
-
-    await user.click(screen.getByRole('button', { name: /Calculer/ }));
-
-    // Résultat (renvoyé par le backend) : couvert = min(100000, 100000)
-    // ; prise en charge autorisée = 80 000 ; TM = 20 000
-    // (les montants apparaissent 2× : bloc résultat + phrase d'explication)
-    expect(screen.getByText('Résultat du calcul')).toBeInTheDocument();
-    expect(screen.getByText(/80\s?%\s?—\s?Plafond\s?:/)).toBeInTheDocument();
-    expect(screen.getByText(/Montant remboursé/)).toBeInTheDocument();
-    expect(screen.getAllByText(/80\s?000\s?Ar/).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText(/20\s?000\s?Ar/).length).toBeGreaterThanOrEqual(1);
-    // Explication du calcul présente (message du moteur serveur)
-    expect(screen.getByText(/Acte couvert/)).toBeInTheDocument();
   });
 
   it('onglet Import : affiche la dropzone et le bouton désactivé sans fichier', async () => {

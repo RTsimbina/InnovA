@@ -291,11 +291,11 @@ describe('Workflow REÇU — dispatching technique : assignation et R2', () => {
     expect(res.status).toBe(400);
   });
 
-  it('assignation sur un dossier non VALIDE (EN_ANALYSE) → 409', async () => {
+  it('assignation sur un dossier non VALIDE (EN_ANALYSE) → 403 (verrou transmetteur : le service technique n\'est pas responsable de l\'analyse)', async () => {
     dbMocks.dossierFindUnique.mockResolvedValue(dossierBase('EN_ANALYSE'));
     dbMocks.utilisateurFindUnique.mockResolvedValue({ id: 'u-tech', nom: 'Tech', role: 'TECHNIQUE', actif: true });
     const res = await PATCH(requetePatch({ techniqueAssigneeId: 'u-tech' }, 'TECHNIQUE'), CONTEXTE);
-    expect(res.status).toBe(409);
+    expect(res.status).toBe(403);
   });
 
   it('assignation valide (VALIDE + TECHNIQUE actif) → 200, traçée + notification à l’assigné', async () => {
