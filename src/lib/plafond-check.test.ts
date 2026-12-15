@@ -20,6 +20,7 @@ const dbMocks = vi.hoisted(() => ({
   baremeFindFirst: vi.fn(),
   baremeFindMany: vi.fn(),
   dossierFindMany: vi.fn(),
+  societeFindUnique: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -27,6 +28,7 @@ vi.mock('@/lib/db', () => ({
     assure: { findUnique: dbMocks.assureFindUnique },
     bareme: { findFirst: dbMocks.baremeFindFirst, findMany: dbMocks.baremeFindMany },
     dossier: { findMany: dbMocks.dossierFindMany },
+    societe: { findUnique: dbMocks.societeFindUnique },
   },
 }));
 
@@ -51,6 +53,8 @@ beforeEach(() => {
   dbMocks.baremeFindMany.mockResolvedValue([baremeValide()]); // toutesVersions → plafond global
   // dossiers consommés : aucune ligne par défaut (consommation nulle)
   dbMocks.dossierFindMany.mockResolvedValue([]);
+  // société sans cap dédié par défaut → valeur générale (3 500 000 Ar)
+  dbMocks.societeFindUnique.mockResolvedValue(null);
 });
 
 describe('fenetreAnnuelle (BIZ-2 — source unique)', () => {
@@ -220,5 +224,40 @@ describe('Plafond annuel INDIVIDUEL (audit 2026-12 §12 — 3 500 000 Ar par bé
 
     expect(res.details.plafondIndividuel).toBeNull();
     expect(res.details.reliquatIndividuel).toBeNull();
+  });
+
+  it('cap individuel PARAMÉTRÉ par société (1 000 000 Ar) : bloque avant la valeur générale', async () => {
+    dbMocks.societeFindUnique.mockResolvedValue({ plafondIndividuelAnnuel: 1_000_000 });
+    dbMocks.baremeFindFirst.mockResolvedValue(baremeValide(5_000_000));
+    dbMocks.baremeFindMany.mockResolvedValue([baremeValide(5_000_000)]);
+    // 1 000 000 consommés : sous la valeur générale (3 500 000) mais au cap société
+    consommationParActe([], [{ montantPaye: 1_000_000, montantValide: 1_000_000, montantReclame: 1_000_000 }]);
+
+    const res = await verifierPlafondAnnuel({
+      assureId: ASSURE, societeId: SOCIETE, typeActe: 'CONSULTATION',
+      montantDemande: 10_000, datePrestation: new Date('2026-03-01'), dateReception: new Date('2026-03-01'),
+    });
+
+    expect(res.autorise).toBe(false);
+    expect(res.raison).toBe('PLAFOND_INDIVIDUEL_ATTEINT');
+    expect(res.details.plafondIndividuel).toBe(1_000_000);
+    expect(res.details.reliquatIndividuel).toBe(0);
+  });
+
+  it('cap individuel PARAMÉTRÉ au-dessus de la valeur générale (5 000 000 Ar) : la consommation sous ce cap passe', async () => {
+    dbMocks.societeFindUnique.mockResolvedValue({ plafondIndividuelAnnuel: 5_000_000 });
+    dbMocks.baremeFindFirst.mockResolvedValue(baremeValide(8_000_000));
+    dbMocks.baremeFindMany.mockResolvedValue([baremeValide(8_000_000)]);
+    // 3 600 000 consommés : au-delà de la valeur générale mais sous le cap société
+    consommationParActe([], [{ montantPaye: 3_600_000, montantValide: 3_600_000, montantReclame: 3_600_000 }]);
+
+    const res = await verifierPlafondAnnuel({
+      assureId: ASSURE, societeId: SOCIETE, typeActe: 'CONSULTATION',
+      montantDemande: 100_000, datePrestation: new Date('2026-03-01'), dateReception: new Date('2026-03-01'),
+    });
+
+    expect(res.autorise).toBe(true);
+    expect(res.details.plafondIndividuel).toBe(5_000_000);
+    expect(res.details.reliquatIndividuel).toBe(1_400_000); // 5 000 000 − 3 600 000
   });
 });

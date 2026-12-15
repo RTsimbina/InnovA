@@ -88,7 +88,7 @@ export async function PUT(
     //     : enum, taux, plafond) ──────────────────────────────────────────────
     const parsed = await parseJsonBody(request, societeTechniqueUpdateSchema);
     if (!parsed.success) return parsed.response;
-    const { nom, adresse, telephone, email, nif, contactPrincipal, emailContactPrincipal, actif, baremes } = parsed.data;
+    const { nom, adresse, telephone, email, nif, contactPrincipal, emailContactPrincipal, actif, plafondIndividuelAnnuel, baremes } = parsed.data;
 
     // Vérifier que la société existe
     const existing = await db.societe.findUnique({
@@ -147,6 +147,7 @@ export async function PUT(
       ...(contactPrincipal !== undefined ? { contactPrincipal } : {}),
       ...(emailContactPrincipal !== undefined ? { emailContactPrincipal } : {}),
       ...(actif !== undefined ? { actif } : {}),
+      ...(plafondIndividuelAnnuel !== undefined ? { plafondIndividuelAnnuel } : {}),
     });
 
     // Vérifier les doublons de prestation dans le tableau (les types, taux et
@@ -277,6 +278,7 @@ export async function PUT(
           ...(contactPrincipal !== undefined ? { contactPrincipal: contactPrincipal ?? null } : {}),
           ...(emailContactPrincipal !== undefined ? { emailContactPrincipal: emailContactPrincipal ?? null } : {}),
           ...(actif !== undefined ? { actif } : {}),
+          ...(plafondIndividuelAnnuel !== undefined ? { plafondIndividuelAnnuel: plafondIndividuelAnnuel ?? null } : {}),
         },
         include: {
           baremes: { orderBy: { prestation: 'asc' } },

@@ -203,6 +203,16 @@ export const societeTechniqueCreateSchema = z
     // Cycle de vie (SPEC-5) : création directe en état inactif possible
     // (rare mais légitime — société signée non encore entrée en vigueur).
     actif: z.boolean().optional(),
+    // Plafond annuel INDIVIDUEL par bénéficiaire propre à la société (Ar) :
+    // entier ≥ 0 ; null = revenir à la valeur générale (3 500 000 Ar). Les
+    // modifications sont journalisées (HistoriqueParametre, audit SPEC-3).
+    plafondIndividuelAnnuel: z
+      .number({ message: "Le plafond individuel doit être un nombre" })
+      .int('Le plafond individuel doit être un entier')
+      .min(0, 'Le plafond individuel ne peut pas être négatif')
+      .max(1_000_000_000, 'Le plafond individuel dépasse la borne admissible')
+      .nullable()
+      .optional(),
     baremes: z.array(baremeLigneSchema).max(50, "50 barèmes maximum").optional(),
   });
 

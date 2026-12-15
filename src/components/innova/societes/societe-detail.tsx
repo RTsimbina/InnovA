@@ -129,6 +129,9 @@ export default function SocieteDetail({
                 {societe.nif && (
                   <span>NIF: {societe.nif}</span>
                 )}
+                {societe.plafondIndividuelAnnuel != null && (
+                  <span>Plafond individuel : {new Intl.NumberFormat('fr-FR').format(societe.plafondIndividuelAnnuel)} Ar/an</span>
+                )}
               </div>
             </div>
           </div>

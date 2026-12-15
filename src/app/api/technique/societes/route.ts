@@ -80,7 +80,7 @@ export async function POST(request: NextRequest) {
     //     validés, barèmes : enum prestation, taux 0-100, plafond > 0) ──────
     const parsed = await parseJsonBody(request, societeTechniqueCreateSchema);
     if (!parsed.success) return parsed.response;
-    const { nom, adresse, telephone, email, nif, contactPrincipal, emailContactPrincipal, actif, baremes } = parsed.data;
+    const { nom, adresse, telephone, email, nif, contactPrincipal, emailContactPrincipal, actif, plafondIndividuelAnnuel, baremes } = parsed.data;
 
     // ─── SPEC-1 : unicité du nom (insensible casse / accents / séparateurs) ─
     const existantes = await db.societe.findMany({
@@ -129,6 +129,7 @@ export async function POST(request: NextRequest) {
         ...(nif ? { nif } : {}),
         ...(contactPrincipal ? { contactPrincipal } : {}),
         ...(emailContactPrincipal ? { emailContactPrincipal } : {}),
+        ...(plafondIndividuelAnnuel != null ? { plafondIndividuelAnnuel } : {}),
         baremes: baremes && baremes.length > 0
           ? {
               create: baremes.map((b) => ({

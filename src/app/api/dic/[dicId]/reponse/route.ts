@@ -10,9 +10,9 @@ import {
   DIC_STATUTS,
 } from '@/lib/statuts';
 import { parserHistorique, serialiserHistorique, validerEntreeHistorique } from '@/lib/historique-dossier';
-import { verifierPlafondAnnuel, fenetreAnnuelle, PLAFOND_INDIVIDUEL_ANNUEL } from "@/lib/plafond-check";
+import { verifierPlafondAnnuel, fenetreAnnuelle, chargerPlafondIndividuel } from "@/lib/plafond-check";
 import { trouverBaremeValide } from "@/lib/baremes-validite";
-import { sommer, superieurOuEgal, enNombre } from "@/lib/money";
+import { sommer, superieurOuEgal, enNombre, formaterAr } from "@/lib/money";
 import { synchroniserEtapes } from '@/lib/kpi-etapes';
 import {
   creerNotifications,
@@ -265,9 +265,12 @@ export async function POST(
               d.montantPaye ?? d.montantValide
                 ?? (d.montantEligible ? enNombre(d.montantEligible) : null)
                 ?? d.montantReclame));
-            if (superieurOuEgal(consommeIndividu.plus(maxConsommable), PLAFOND_INDIVIDUEL_ANNUEL)) {
+            // Cap individuel EFFECTIF : valeur dédiée de la société si
+            // paramétrée, sinon la valeur générale — relu DANS la transaction.
+            const capIndividu = await chargerPlafondIndividuel(tx, dossierCourant.societeId);
+            if (superieurOuEgal(consommeIndividu.plus(maxConsommable), capIndividu)) {
               throw new Error(
-                'PLAFOND_ATTEINT_TRANSACTION: Plafond annuel individuel (3 500 000 Ar par bénéficiaire) atteint lors de la décision DIC',
+                `PLAFOND_ATTEINT_TRANSACTION: Plafond annuel individuel (${formaterAr(capIndividu)} par bénéficiaire) atteint lors de la décision DIC`,
               );
             }
           }
