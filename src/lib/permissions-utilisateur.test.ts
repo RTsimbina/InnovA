@@ -424,3 +424,122 @@ describe('matrice complète — 7 rôles × 19 modules', () => {
     }
   });
 });
+
+// ─── Verrou littéral — matrice du 14/12/2026, cellule par cellule ────────────
+
+/**
+ * Table LITTÉRALE des 133 cellules de la « Matrice des accès par défaut —
+ * InnovA » du 14/12/2026 : toute dérive silencieuse d'une cellule — même
+ * cohérente en apparence — casse ce verrou (— → AUCUN · C → CONSULTATION ·
+ * M → MODIFICATION · ADM → ADMINISTRATION).
+ */
+const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
+  ADMINISTRATEUR: {
+    direction: 'ADMINISTRATION', dossiers: 'ADMINISTRATION', import: 'ADMINISTRATION',
+    technique: 'ADMINISTRATION', comptabilite: 'ADMINISTRATION', reporting: 'ADMINISTRATION',
+    assures: 'ADMINISTRATION', prestataires: 'ADMINISTRATION', societes: 'ADMINISTRATION',
+    sante: 'ADMINISTRATION', utilisateurs: 'ADMINISTRATION', permissions: 'ADMINISTRATION',
+    configuration: 'ADMINISTRATION', journal: 'ADMINISTRATION',
+    'kpi-collaborateurs': 'ADMINISTRATION', ia: 'ADMINISTRATION', chat: 'ADMINISTRATION',
+    portail: 'ADMINISTRATION', aide: 'ADMINISTRATION',
+  },
+  DIRECTION_GENERALE: {
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
+    technique: 'MODIFICATION', comptabilite: 'MODIFICATION', reporting: 'CONSULTATION',
+    assures: 'MODIFICATION', prestataires: 'MODIFICATION', societes: 'MODIFICATION',
+    sante: 'MODIFICATION', utilisateurs: 'MODIFICATION', permissions: 'AUCUN',
+    configuration: 'MODIFICATION', journal: 'MODIFICATION',
+    'kpi-collaborateurs': 'MODIFICATION', ia: 'CONSULTATION', chat: 'CONSULTATION',
+    portail: 'AUCUN', aide: 'MODIFICATION',
+  },
+  RESPONSABLE_SERVICE: {
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
+    technique: 'MODIFICATION', comptabilite: 'MODIFICATION', reporting: 'CONSULTATION',
+    assures: 'MODIFICATION', prestataires: 'MODIFICATION', societes: 'MODIFICATION',
+    sante: 'MODIFICATION', utilisateurs: 'MODIFICATION', permissions: 'AUCUN',
+    configuration: 'MODIFICATION', journal: 'MODIFICATION',
+    'kpi-collaborateurs': 'MODIFICATION', ia: 'CONSULTATION', chat: 'CONSULTATION',
+    portail: 'AUCUN', aide: 'MODIFICATION',
+  },
+  ACCUEIL: {
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
+    technique: 'CONSULTATION', comptabilite: 'AUCUN', reporting: 'AUCUN',
+    assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'MODIFICATION',
+    sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
+    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'MODIFICATION',
+    ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
+  },
+  TECHNIQUE: {
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
+    technique: 'MODIFICATION', comptabilite: 'CONSULTATION', reporting: 'AUCUN',
+    assures: 'MODIFICATION', prestataires: 'MODIFICATION', societes: 'MODIFICATION',
+    sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
+    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'MODIFICATION',
+    ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
+  },
+  COMPTABILITE: {
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
+    technique: 'CONSULTATION', comptabilite: 'MODIFICATION', reporting: 'MODIFICATION',
+    assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'MODIFICATION',
+    sante: 'CONSULTATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
+    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'MODIFICATION',
+    ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
+  },
+  SANTE: {
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
+    technique: 'CONSULTATION', comptabilite: 'AUCUN', reporting: 'AUCUN',
+    assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'CONSULTATION',
+    sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
+    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'MODIFICATION',
+    ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
+  },
+};
+
+describe('verrou littéral — matrice du 14/12/2026 (133 cellules)', () => {
+  it('la table littérale couvre exactement les 7 rôles × 19 modules du code', () => {
+    expect(Object.keys(MATRICE_14_12_2026).sort()).toEqual([...INTERNES].sort());
+    for (const role of Object.keys(MATRICE_14_12_2026)) {
+      expect(Object.keys(MATRICE_14_12_2026[role]).sort())
+        .toEqual(MODULES_PERMISSIONNABLES.map((m) => m.key).sort());
+    }
+  });
+
+  it('chaque cellule du code correspond EXACTEMENT à la matrice de référence', () => {
+    for (const [role, ligne] of Object.entries(MATRICE_14_12_2026)) {
+      for (const [vue, niveau] of Object.entries(ligne)) {
+        expect(niveauDefautRole(role, vue)).toBe(niveau);
+      }
+    }
+  });
+
+  it('Direction Générale ≡ Responsable de service (colonnes identiques)', () => {
+    expect(DEFAUTS_PAR_ROLE.RESPONSABLE_SERVICE).toEqual(DEFAUTS_PAR_ROLE.DIRECTION_GENERALE);
+  });
+});
+
+// ─── Invariant éditeur honnête — plafond ≥ défaut sur toute cellule ──────────
+
+describe('plafonds ≥ défauts (l\u2019éditeur ne présente jamais l\u2019héritage comme hors périmètre)', () => {
+  it('tout plafond est supérieur ou égal au défaut hérité du rôle', () => {
+    for (const role of INTERNES) {
+      for (const m of MODULES_PERMISSIONNABLES) {
+        expect(ORDRE_NIVEAU[plafondRole(role, m.key)])
+          .toBeGreaterThanOrEqual(ORDRE_NIVEAU[niveauDefautRole(role, m.key)]);
+      }
+    }
+  });
+
+  it('les seules extensions (plafond > défaut) sont « aide » pour les 4 rôles de service', () => {
+    const extensions: string[] = [];
+    for (const role of INTERNES) {
+      for (const m of MODULES_PERMISSIONNABLES) {
+        if (ORDRE_NIVEAU[plafondRole(role, m.key)] > ORDRE_NIVEAU[niveauDefautRole(role, m.key)]) {
+          extensions.push(`${role}·${m.key}`);
+        }
+      }
+    }
+    expect(extensions.sort()).toEqual(
+      ['ACCUEIL·aide', 'TECHNIQUE·aide', 'COMPTABILITE·aide', 'SANTE·aide'].sort(),
+    );
+  });
+});
