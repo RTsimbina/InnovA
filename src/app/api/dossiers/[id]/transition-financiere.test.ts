@@ -35,6 +35,8 @@ const dbMocks = vi.hoisted(() => ({
   transaction: vi.fn(),
 }));
 
+const txSocieteFindUnique = vi.fn();
+
 const plafondMocks = vi.hoisted(() => ({
   verifierPlafondAnnuel: vi.fn(),
 }));
@@ -103,6 +105,7 @@ beforeEach(() => {
   txMocks.queryRaw.mockResolvedValue([]);
   txMocks.baremeFindFirst.mockResolvedValue(BAREME);
   txMocks.dossierFindMany.mockResolvedValue([]); // consommation des AUTRES dossiers : 0
+  txSocieteFindUnique.mockResolvedValue(null); // société sans cap dédié → valeur générale
   dbMocks.dossierFindUnique.mockResolvedValue(dossierExistant());
   plafondMocks.verifierPlafondAnnuel.mockResolvedValue({
     autorise: true, raison: 'OK', message: '', alertes: [],
@@ -113,6 +116,7 @@ beforeEach(() => {
       $queryRaw: txMocks.queryRaw,
       bareme: { findFirst: txMocks.baremeFindFirst },
       dossier: { findMany: txMocks.dossierFindMany, update: txMocks.dossierUpdate },
+      societe: { findUnique: txSocieteFindUnique },
       etapeTraitement: {
         findMany: txMocks.etapeFindMany,
         update: txMocks.etapeUpdate,

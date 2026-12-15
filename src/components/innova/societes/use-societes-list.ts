@@ -37,6 +37,8 @@ export function useSocietesList() {
   const [formNif, setFormNif] = useState('');
   const [formContact, setFormContact] = useState('');
   const [formContactEmail, setFormContactEmail] = useState('');
+  // Plafond individuel paramétrable (chaîne vide = valeur générale)
+  const [formPlafond, setFormPlafond] = useState('');
   const [saving, setSaving] = useState(false);
 
   // Détail : onglet actif + filtres
@@ -142,6 +144,7 @@ export function useSocietesList() {
     setFormNom(''); setFormAdresse(''); setFormTelephone('');
     setFormEmail(''); setFormNif(''); setFormContact('');
     setFormContactEmail('');
+    setFormPlafond('');
     setEditing(null);
   }
 
@@ -156,6 +159,7 @@ export function useSocietesList() {
     setFormTelephone(s.telephone || ''); setFormEmail(s.email || '');
     setFormNif(s.nif || ''); setFormContact(s.contactPrincipal || '');
     setFormContactEmail(s.emailContactPrincipal || '');
+    setFormPlafond(s.plafondIndividuelAnnuel != null ? String(s.plafondIndividuelAnnuel) : '');
     setFormOpen(true);
   }
 
@@ -172,6 +176,14 @@ export function useSocietesList() {
         contactPrincipal: formContact.trim() || undefined,
         // Liaison du futur compte portail CONTACT_ENTREPRISE
         emailContactPrincipal: formContactEmail.trim() || undefined,
+        // Cap individuel paramétrable : vide = valeur générale (null) ;
+        // un entier positif sinon. La modification est journalisée côté API.
+        plafondIndividuelAnnuel: (() => {
+          const brut = formPlafond.trim().replace(/\s/g, '');
+          if (brut === '') return null;
+          const n = Number(brut);
+          return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+        })(),
       };
 
       const erreur = async (res: Response, defaut: string) => {
@@ -361,6 +373,8 @@ export function useSocietesList() {
     setFormContact,
     formContactEmail,
     setFormContactEmail,
+    formPlafond,
+    setFormPlafond,
     saving,
     // Stats agrégées
     totalDossiers,

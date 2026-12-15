@@ -16,6 +16,8 @@ export interface Societe {
   nif?: string;
   contactPrincipal?: string;
   emailContactPrincipal?: string | null;
+  // Plafond individuel annuel par bénéficiaire (Ar) — null = valeur générale
+  plafondIndividuelAnnuel?: number | null;
   actif: boolean;
   createdAt: string;
   _count: { dossiers: number; contrats: number; assures: number; baremes: number };

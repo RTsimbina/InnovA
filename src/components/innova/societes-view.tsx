@@ -298,6 +298,11 @@ export default function SocietesView({ userRole }: Props) {
                 <Input value={list.formContactEmail} onChange={e => list.setFormContactEmail(e.target.value)} className="h-8 text-sm" type="email" placeholder="contact@exemple.com" />
               </div>
             </div>
+            <div>
+              <Label className="text-xs">Plafond individuel annuel par bénéficiaire (Ar)</Label>
+              <Input value={list.formPlafond} onChange={e => list.setFormPlafond(e.target.value)} className="h-8 text-sm" inputMode="numeric" placeholder="Vide = valeur générale (3 500 000 Ar)" />
+              <p className="text-[10px] text-muted-foreground mt-0.5">Blocage au-delà de ce cap, tous actes confondus, par bénéficiaire et par année.</p>
+            </div>
             <p className="text-[11px] text-muted-foreground -mt-1">
               L'e-mail du contact principal permet de lui ouvrir un accès portail (rôle Contact Entreprise) dans Utilisateurs.
             </p>

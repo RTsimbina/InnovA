@@ -8,11 +8,11 @@ import {
   avecPerimetreSociete,
 } from "@/lib/data-isolation";
 import { Prisma } from "@prisma/client";
-import { verifierPlafondAnnuel, fenetreAnnuelle, PLAFOND_INDIVIDUEL_ANNUEL, type PlafondCheckResult } from "@/lib/plafond-check";
+import { verifierPlafondAnnuel, fenetreAnnuelle, chargerPlafondIndividuel, type PlafondCheckResult } from "@/lib/plafond-check";
 import { synchroniserEtapes } from "@/lib/kpi-etapes";
 import { serialiserHistorique, validerEntreeHistorique } from "@/lib/historique-dossier";
 import { trouverBaremeValide } from "@/lib/baremes-validite";
-import { sommer, superieurOuEgal, superieurA, enNombre } from "@/lib/money";
+import { sommer, superieurOuEgal, superieurA, enNombre, formaterAr } from "@/lib/money";
 import { calculerRemboursement } from "@/lib/services/calcul-remboursement";
 import { parseJsonBody } from "@/lib/validation/parse";
 import { dossierCreateSchema } from "@/lib/validation";
@@ -550,8 +550,11 @@ export async function POST(request: NextRequest) {
             select: { montantValide: true, montantPaye: true, montantReclame: true },
           });
           const consommeIndividu = sommer(plafondIndividuTx.map(d => d.montantPaye ?? d.montantValide ?? d.montantReclame));
-          if (superieurOuEgal(consommeIndividu, PLAFOND_INDIVIDUEL_ANNUEL)) {
-            throw new Error('PLAFOND_ATTEINT_TRANSACTION: Plafond annuel individuel (3 500 000 Ar par bénéficiaire) atteint lors de la création');
+          // Cap individuel EFFECTIF : valeur dédiée de la société si paramétrée,
+          // sinon la valeur générale (3 500 000 Ar) — relu DANS la transaction.
+          const capIndividu = await chargerPlafondIndividuel(tx, societeId);
+          if (superieurOuEgal(consommeIndividu, capIndividu)) {
+            throw new Error(`PLAFOND_ATTEINT_TRANSACTION: Plafond annuel individuel (${formaterAr(capIndividu)} par bénéficiaire) atteint lors de la création`);
           }
           // ─── P2-04 : recalcul dans la transaction (consommation À JOUR) ──
           // Le montant pré-calculé hors transaction peut reposer sur une
@@ -570,7 +573,7 @@ export async function POST(request: NextRequest) {
             finalTicketModerateur = calculTx.ticketModerateur;
             // Cap individuel : la prise en charge ne dépasse jamais le
             // reliquat individuel du bénéficiaire (3 500 000 Ar/an — §12.4).
-            const reliquatIndividu = PLAFOND_INDIVIDUEL_ANNUEL.minus(consommeIndividu);
+            const reliquatIndividu = capIndividu.minus(consommeIndividu);
             if (finalMontantValide !== null && superieurA(finalMontantValide, reliquatIndividu)) {
               finalMontantValide = enNombre(reliquatIndividu) ?? 0;
               finalTicketModerateur = Math.max(0, montantReclame - (enNombre(reliquatIndividu) ?? 0));

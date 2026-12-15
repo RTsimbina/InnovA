@@ -109,6 +109,11 @@ model Societe {
   // dans « Modifier la société » — sert de liaison au compte portail
   // CONTACT_ENTREPRISE (cf. src/lib/liaison-externe.ts).
   emailContactPrincipal String?
+  // Plafond annuel INDIVIDUEL par bénéficiaire propre à la société (Ar) —
+  // audit §12 : 3 500 000 Ar par défaut ; si la direction fixe une valeur
+  // par société, elle est saisie ici (PUT /api/technique/societes/[id],
+  // journalisée dans HistoriqueParametre). null = valeur générale.
+  plafondIndividuelAnnuel Int?
   baremes   Bareme[]
   dossiers  Dossier[]
   contrats  Contrat[]

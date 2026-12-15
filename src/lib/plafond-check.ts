@@ -15,6 +15,7 @@
  */
 
 import { db } from './db';
+import type { Prisma } from '@prisma/client';
 import { Decimal, enNombre, sommer, superieurA, superieurOuEgal, inferieurOuEgal, inferieurA, minDecimal, reliquat as calculerReliquat, formaterAr, formaterPourcent, versDecimal } from './money';
 import { dedupliquerEnVigueur, trouverBaremeValide, type BaremeDated } from './baremes-validite';
 import { calculerRemboursement } from './services/calcul-remboursement';
@@ -29,6 +30,25 @@ import { calculerRemboursement } from './services/calcul-remboursement';
 // assureId (le modèle Assure porte typeBeneficiaire et le rattachement
 // famille), jamais automatiquement à l'assuré principal.
 export const PLAFOND_INDIVIDUEL_ANNUEL = new Decimal(3_500_000);
+
+/**
+ * Cap individuel EFFECTIF d'une société : valeur dédiée quand la direction
+ * en a fixé une (Societe.plafondIndividuelAnnuel — journalisée dans
+ * HistoriqueParametre), sinon la valeur générale (audit §12).
+ * Utilisable avec le client global comme au sein d'une transaction (tx).
+ */
+export async function chargerPlafondIndividuel(
+  client: Prisma.TransactionClient,
+  societeId: string,
+): Promise<Decimal> {
+  const societe = await client.societe.findUnique({
+    where: { id: societeId },
+    select: { plafondIndividuelAnnuel: true },
+  });
+  return societe?.plafondIndividuelAnnuel != null
+    ? new Decimal(societe.plafondIndividuelAnnuel)
+    : PLAFOND_INDIVIDUEL_ANNUEL;
+}
 
 /** Taux de consommation en % : consommé / plafond × 100 (Decimal exact). */
 function tauxConsommation(consomme: Decimal, plafond: Decimal): Decimal | null {
@@ -313,8 +333,13 @@ export async function verifierPlafondAnnuel(opts: {
   // Sans assureId (prévisualisation générique), le cap individuel ne peut
   // pas être évalué — il ne s'applique pas.
   const plafondIndividuelActif = !!assureId;
+  // Cap individuel effectif : valeur dédiée de la société si paramétrée
+  // (journalisée), sinon la valeur générale (3 500 000 Ar — audit §12).
+  const plafondIndividuel = plafondIndividuelActif
+    ? await chargerPlafondIndividuel(db, societeId)
+    : PLAFOND_INDIVIDUEL_ANNUEL;
   const reliquatIndividuel = plafondIndividuelActif
-    ? calculerReliquat(PLAFOND_INDIVIDUEL_ANNUEL, consommeGlobal) ?? new Decimal(0)
+    ? calculerReliquat(plafondIndividuel, consommeGlobal) ?? new Decimal(0)
     : null;
   const reliquatIndividuelNum = reliquatIndividuel !== null ? (enNombre(reliquatIndividuel) ?? 0) : null;
 
@@ -347,17 +372,17 @@ export async function verifierPlafondAnnuel(opts: {
   }
 
   // 5b-bis. Plafond annuel INDIVIDUEL atteint → BLOQUANT (comparaison exacte)
-  if (plafondIndividuelActif && superieurOuEgal(consommeGlobal, PLAFOND_INDIVIDUEL_ANNUEL)) {
+  if (plafondIndividuelActif && superieurOuEgal(consommeGlobal, plafondIndividuel)) {
     return {
       autorise: false,
       raison: 'PLAFOND_INDIVIDUEL_ATTEINT',
-      message: `Plafond annuel individuel déjà atteint (${formaterAr(consommeGlobal)} / ${formaterAr(PLAFOND_INDIVIDUEL_ANNUEL)} par bénéficiaire). Aucun reliquat individuel disponible.`,
+      message: `Plafond annuel individuel déjà atteint (${formaterAr(consommeGlobal)} / ${formaterAr(plafondIndividuel)} par bénéficiaire). Aucun reliquat individuel disponible.`,
       details: {
         prestation: typeActe,
         plafondActe: enNombre(bareme.plafond),
         consommeActe: enNombre(consommeActe),
         reliquatActe: enNombre(reliquatActe),
-        plafondIndividuel: enNombre(PLAFOND_INDIVIDUEL_ANNUEL),
+        plafondIndividuel: enNombre(plafondIndividuel),
         consommeIndividuel: enNombre(consommeGlobal),
         reliquatIndividuel: 0,
         plafondGlobal: enNombre(plafondGlobal),
@@ -443,7 +468,7 @@ export async function verifierPlafondAnnuel(opts: {
     ticketModerateur = Math.max(0, montantDemande - reliquatIndividuelNum);
     alertes.push({
       type: 'danger',
-      message: `Le plafond annuel individuel borne la prise en charge à ${formaterAr(reliquatIndividuelNum)} (3 500 000 Ar/an par bénéficiaire).`,
+      message: `Le plafond annuel individuel borne la prise en charge à ${formaterAr(reliquatIndividuelNum)} (${formaterAr(plafondIndividuel)}/an par bénéficiaire).`,
     });
   }
 
@@ -453,7 +478,7 @@ export async function verifierPlafondAnnuel(opts: {
   const montantCouvert = minDecimal(montantDemande, reliquatActe) ?? new Decimal(0);
   const autorise = inferieurOuEgal(montantDemande, reliquatActe)
     && inferieurA(consommeGlobal, plafondGlobal)
-    && (!plafondIndividuelActif || inferieurA(consommeGlobal, PLAFOND_INDIVIDUEL_ANNUEL));
+    && (!plafondIndividuelActif || inferieurA(consommeGlobal, plafondIndividuel));
 
   return {
     autorise,
@@ -477,7 +502,7 @@ export async function verifierPlafondAnnuel(opts: {
       depassementPlafond: calcul.depassementPlafond,
       priseEnChargeTheorique: calcul.priseEnChargeTheorique,
       partContractuelleAssure: calcul.partContractuelleAssure,
-      plafondIndividuel: plafondIndividuelActif ? enNombre(PLAFOND_INDIVIDUEL_ANNUEL) : null,
+      plafondIndividuel: plafondIndividuelActif ? enNombre(plafondIndividuel) : null,
       consommeIndividuel: plafondIndividuelActif ? enNombre(consommeGlobal) : null,
       reliquatIndividuel: reliquatIndividuelNum,
       plafondGlobal: enNombre(plafondGlobal),

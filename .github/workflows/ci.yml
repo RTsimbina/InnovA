@@ -42,3 +42,53 @@ jobs:
         env:
           # URL volontairement factice : si le build tente un accès base, il échoue.
           DATABASE_URL: postgresql://build-isolation:5432/no_db?sslmode=disable&connection_limit=1
+
+  # ─── Tests d'intégration sur VRAIE base PostgreSQL (recette éphémère) ──────
+  # Les suites *.int.test.ts (condition skipIf sans DATABASE_URL) s'exécutent
+  # ici à chaque poussée : concurrence des plafonds (verrous FOR UPDATE),
+  # rapprochement ISA × Comptabilité, module KPI, trigger d'immutabilité de
+  # l'historique. Le schéma est porté à niveau par prisma migrate deploy
+  # (migrations additives — le chemin de PRODUCTION reste migrate.yml).
+  integration:
+    name: Tests d'intégration PostgreSQL (recette)
+    runs-on: ubuntu-latest
+    needs: tests
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: recette
+          POSTGRES_PASSWORD: recette
+          POSTGRES_DB: suivi_recette
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U recette"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://recette:recette@127.0.0.1:5432/suivi_recette
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Schéma de recette à niveau (migrations Prisma)
+        run: npx prisma migrate deploy
+
+      - name: Tests d'intégration réels (4 suites, données synthétiques)
+        run: >-
+          npm run test --
+          src/lib/plafond-concurrence.int.test.ts
+          src/lib/rapprochement.int.test.ts
+          src/lib/kpi-module.int.test.ts
+          src/lib/historique-protection.int.test.ts

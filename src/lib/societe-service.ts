@@ -191,6 +191,7 @@ export const CHAMPS_AUDIT_SOCIETE = [
   'contactPrincipal',
   'emailContactPrincipal',
   'actif',
+  'plafondIndividuelAnnuel',
 ] as const;
 
 export type ChampAuditSociete = (typeof CHAMPS_AUDIT_SOCIETE)[number];

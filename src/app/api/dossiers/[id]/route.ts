@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { checkAuth } from "@/lib/authorize";
-import { verifierPlafondAnnuel, fenetreAnnuelle, PLAFOND_INDIVIDUEL_ANNUEL } from "@/lib/plafond-check";
+import { verifierPlafondAnnuel, fenetreAnnuelle, chargerPlafondIndividuel } from "@/lib/plafond-check";
 import { logAuditOperation, getUserInfoFromRequest } from '@/lib/audit-log';
-import { enNombre, egaux, superieurA, sommer, superieurOuEgal } from "@/lib/money";
+import { enNombre, egaux, superieurA, sommer, superieurOuEgal, formaterAr } from "@/lib/money";
 import { trouverBaremeValide } from "@/lib/baremes-validite";
 import { parseJsonBody } from "@/lib/validation/parse";
 import {
@@ -1019,9 +1019,12 @@ export async function PATCH(
                 enNombre(montantValide ?? existing.montantValide) ?? 0,
               )
             : (enNombre(existing.montantPaye ?? nouveauMontantValide ?? montantEligibleEffectif ?? existing.montantReclame) ?? 0);
-          if (superieurOuEgal(consommeIndividu.plus(contributionIndividu), PLAFOND_INDIVIDUEL_ANNUEL)) {
+          // Cap individuel EFFECTIF : valeur dédiée de la société si paramétrée,
+          // sinon la valeur générale (3 500 000 Ar) — relu DANS la transaction.
+          const capIndividu = await chargerPlafondIndividuel(tx, existing.societeId);
+          if (superieurOuEgal(consommeIndividu.plus(contributionIndividu), capIndividu)) {
             throw new Error(
-              'PLAFOND_ATTEINT_TRANSACTION: Plafond annuel individuel (3 500 000 Ar par bénéficiaire) atteint',
+              `PLAFOND_ATTEINT_TRANSACTION: Plafond annuel individuel (${formaterAr(capIndividu)} par bénéficiaire) atteint`,
             );
           }
           if (transitionEntreeConsommation || transitionValide) {
