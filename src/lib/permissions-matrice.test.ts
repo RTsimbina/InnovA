@@ -120,8 +120,9 @@ describe('niveauEffectif — plafond du rôle (§5)', () => {
     expect(niveauEffectif('ACCUEIL', 'comptabilite', 'ADMINISTRATION')).toBe('AUCUN');
     // TECHNIQUE : reporting plafonné AUCUN — surcharge CONSULTATION rognée.
     expect(niveauEffectif('TECHNIQUE', 'reporting', 'CONSULTATION')).toBe('AUCUN');
-    // SANTE : anomalies hors périmètre — toute surcharge reste AUCUN.
-    expect(niveauEffectif('SANTE', 'anomalies', 'ADMINISTRATION')).toBe('AUCUN');
+    // SANTE : finance hors périmètre — toute surcharge reste AUCUN (fail-closed,
+    // y compris pour une clé de module retirée de la matrice).
+    expect(niveauEffectif('SANTE', 'reporting', 'ADMINISTRATION')).toBe('AUCUN');
   });
 
   it('l\u2019extension documentée « aide » reste valide (plafond > défaut)', () => {
@@ -140,10 +141,10 @@ describe('niveauEffectif — plafond du rôle (§5)', () => {
 });
 
 describe('niveauxEffectifs — registre complet + plafonnement (§4-§5)', () => {
-  it('le registre couvre les 20 modules pour chaque rôle interne (7 profils testés)', async () => {
+  it('le registre couvre les 19 modules pour chaque rôle interne (7 profils testés)', async () => {
     for (const role of ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE']) {
       const effectifs = await niveauxEffectifs(role, 'u-1');
-      expect(Object.keys(effectifs).sort()).toHaveLength(20);
+      expect(Object.keys(effectifs).sort()).toHaveLength(19);
     }
   });
 
@@ -232,7 +233,7 @@ describe('validerSurchargeDemandee — refus de l\u2019élévation (§5, §7-4)'
   it('refuse l\u2019élévation au-delà du plafond du rôle (ACCUEIL sur la finance)', () => {
     expect(validerSurchargeDemandee('ACCUEIL', 'comptabilite', 'CONSULTATION')).toContain('dépasse le périmètre');
     expect(validerSurchargeDemandee('ACCUEIL', 'reporting', 'MODIFICATION')).toContain('dépasse le périmètre');
-    expect(validerSurchargeDemandee('SANTE', 'anomalies', 'CONSULTATION')).toContain('dépasse le périmètre');
+    expect(validerSurchargeDemandee('SANTE', 'reporting', 'CONSULTATION')).toContain('dépasse le périmètre');
     expect(validerSurchargeDemandee('TECHNIQUE', 'permissions', 'MODIFICATION')).toContain('dépasse le périmètre');
   });
 

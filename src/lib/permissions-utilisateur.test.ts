@@ -66,10 +66,10 @@ function edgePassable(
 // ─── Modules & niveaux ───────────────────────────────────────────────────────
 
 describe('modules permissionnables', () => {
-  it('les 20 modules ont des clés uniques', () => {
+  it('les 19 modules ont des clés uniques', () => {
     const cles = MODULES_PERMISSIONNABLES.map(m => m.key);
     expect(new Set(cles).size).toBe(cles.length);
-    expect(cles.length).toBe(20);
+    expect(cles.length).toBe(19);
   });
 
   it('les 4 niveaux sont strictement ordonnés', () => {
@@ -310,8 +310,8 @@ describe('Edge DIRECTION_GENERALE — modules M ouverts, modules C/CAUCUN fermé
 
 // ─── Défauts par rôle — matrice du 14/12/2026 ────────────────────────────────
 
-describe('matrice complète — 7 rôles × 20 modules', () => {
-  it('chaque rôle interne porte un registre COMPLET des 20 modules', () => {
+describe('matrice complète — 7 rôles × 19 modules', () => {
+  it('chaque rôle interne porte un registre COMPLET des 19 modules', () => {
     for (const role of INTERNES) {
       expect(Object.keys(DEFAUTS_PAR_ROLE[role] ?? {}).sort())
         .toEqual(MODULES_PERMISSIONNABLES.map(m => m.key).sort());
@@ -428,15 +428,14 @@ describe('matrice complète — 7 rôles × 20 modules', () => {
 // ─── Verrou littéral — matrice du 14/12/2026, cellule par cellule ────────────
 
 /**
- * Table LITTÉRALE des 140 cellules de la « Matrice des accès par défaut —
+ * Table LITTÉRALE des 133 cellules de la « Matrice des accès par défaut —
  * InnovA » du 14/12/2026 : toute dérive silencieuse d'une cellule — même
  * cohérente en apparence — casse ce verrou (— → AUCUN · C → CONSULTATION ·
  * M → MODIFICATION · ADM → ADMINISTRATION).
  */
 const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
   ADMINISTRATEUR: {
-    direction: 'ADMINISTRATION',
-    anomalies: 'ADMINISTRATION', dossiers: 'ADMINISTRATION', import: 'ADMINISTRATION',
+    direction: 'ADMINISTRATION', dossiers: 'ADMINISTRATION', import: 'ADMINISTRATION',
     technique: 'ADMINISTRATION', comptabilite: 'ADMINISTRATION', reporting: 'ADMINISTRATION',
     assures: 'ADMINISTRATION', prestataires: 'ADMINISTRATION', societes: 'ADMINISTRATION',
     sante: 'ADMINISTRATION', utilisateurs: 'ADMINISTRATION', permissions: 'ADMINISTRATION',
@@ -445,8 +444,7 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     portail: 'ADMINISTRATION', aide: 'ADMINISTRATION',
   },
   DIRECTION_GENERALE: {
-    direction: 'CONSULTATION',
-    anomalies: 'MODIFICATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
     technique: 'MODIFICATION', comptabilite: 'MODIFICATION', reporting: 'CONSULTATION',
     assures: 'MODIFICATION', prestataires: 'MODIFICATION', societes: 'MODIFICATION',
     sante: 'MODIFICATION', utilisateurs: 'MODIFICATION', permissions: 'AUCUN',
@@ -455,8 +453,7 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     portail: 'AUCUN', aide: 'MODIFICATION',
   },
   RESPONSABLE_SERVICE: {
-    direction: 'CONSULTATION',
-    anomalies: 'MODIFICATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
     technique: 'MODIFICATION', comptabilite: 'MODIFICATION', reporting: 'CONSULTATION',
     assures: 'MODIFICATION', prestataires: 'MODIFICATION', societes: 'MODIFICATION',
     sante: 'MODIFICATION', utilisateurs: 'MODIFICATION', permissions: 'AUCUN',
@@ -465,8 +462,7 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     portail: 'AUCUN', aide: 'MODIFICATION',
   },
   ACCUEIL: {
-    direction: 'CONSULTATION',
-    anomalies: 'MODIFICATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
     technique: 'CONSULTATION', comptabilite: 'AUCUN', reporting: 'AUCUN',
     assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'MODIFICATION',
     sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
@@ -474,8 +470,7 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
   },
   TECHNIQUE: {
-    direction: 'CONSULTATION',
-    anomalies: 'MODIFICATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
     technique: 'MODIFICATION', comptabilite: 'CONSULTATION', reporting: 'AUCUN',
     assures: 'MODIFICATION', prestataires: 'MODIFICATION', societes: 'MODIFICATION',
     sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
@@ -483,8 +478,7 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
   },
   COMPTABILITE: {
-    direction: 'CONSULTATION',
-    anomalies: 'MODIFICATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
     technique: 'CONSULTATION', comptabilite: 'MODIFICATION', reporting: 'MODIFICATION',
     assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'MODIFICATION',
     sante: 'CONSULTATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
@@ -492,8 +486,7 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
   },
   SANTE: {
-    direction: 'CONSULTATION',
-    anomalies: 'AUCUN', dossiers: 'MODIFICATION', import: 'CONSULTATION',
+    direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
     technique: 'CONSULTATION', comptabilite: 'AUCUN', reporting: 'AUCUN',
     assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'CONSULTATION',
     sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
@@ -502,8 +495,8 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
   },
 };
 
-describe('verrou littéral — matrice du 14/12/2026 étendue anomalies (140 cellules)', () => {
-  it('la table littérale couvre exactement les 7 rôles × 20 modules du code', () => {
+describe('verrou littéral — matrice du 14/12/2026 retirée anomalies (133 cellules)', () => {
+  it('la table littérale couvre exactement les 7 rôles × 19 modules du code', () => {
     expect(Object.keys(MATRICE_14_12_2026).sort()).toEqual([...INTERNES].sort());
     for (const role of Object.keys(MATRICE_14_12_2026)) {
       expect(Object.keys(MATRICE_14_12_2026[role]).sort())
