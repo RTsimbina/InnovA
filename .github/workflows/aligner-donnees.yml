@@ -1,0 +1,110 @@
+# ─── Alignement des données InnovA (mandat 16/12/2026) ───────────────────────
+# Exécute les contrôles de cohérence officiels sur la base de la plateforme
+# (secret DATABASE_URL) :
+#   mode=audit      : LECTURE SEULE — rapport JSON + CSV par type (artefacts).
+#   mode=rescan     : alimente la table Anomalie (idempotent, journalisé).
+#   mode=correction : corrections CONTRÔLÉES à la source — preuve obligatoire
+#                     (rapprochement confirmé), sauvegarde pg_dump vérifiée
+#                     AVANT toute écriture, valeurs d'origine conservées,
+#                     journalisation complète (AnomalieEvenement +
+#                     HistoriqueParametre), plan appliqué publié en artefact.
+# La correction exige une double confirmation (inputs) — règle §8 du mandat :
+# aucune mise à jour sans validation préalable, et tout est réversible.
+
+name: aligner-donnees
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "audit (lecture) | rescan (détection journalisée) | correction (écriture contrôlée)"
+        type: choice
+        required: true
+        default: "audit"
+        options:
+          - audit
+          - rescan
+          - correction
+      confirmer_correction:
+        description: "Taper ALIGNER-DONNEES pour confirmer le mode=correction"
+        type: string
+        required: false
+        default: ""
+      base_plateforme_confirmee:
+        description: "Je confirme que la cible DATABASE_URL est la base de la plateforme"
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-aligner-donnees
+  cancel-in-progress: false
+
+jobs:
+  aligner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Générer le client Prisma
+        run: npx prisma generate
+
+      - name: Gardes de confirmation
+        run: |
+          if [ "${{ inputs.base_plateforme_confirmee }}" != "true" ]; then
+            echo "::error title=Confirmation manquante::Cochez « base_plateforme_confirmee » : la cible est la base de la plateforme (secret DATABASE_URL)."
+            exit 1
+          fi
+          if [ "${{ inputs.mode }}" = "correction" ] && [ "${{ inputs.confirmer_correction }}" != "ALIGNER-DONNEES" ]; then
+            echo "::error title=Confirmation manquante::Le mode=correction exige de taper ALIGNER-DONNEES (§8 : jamais de mise à jour sans validation préalable)."
+            exit 1
+          fi
+
+      - name: Préparer la cible (DATABASE_URL de la plateforme)
+        run: |
+          DATABASE_URL=$(printf '%s' "${{ secrets.DATABASE_URL }}" | sed -E -e 's/\?channel_binding=[^&]*&*/?/' -e 's/\?$//' -e 's/&channel_binding=[^&]*//g' -e 's/([?&])sslmode=[^&]*/\1sslmode=require/')
+          echo "::add-mask::${DATABASE_URL}"
+          echo "DATABASE_URL=${DATABASE_URL}" >> "$GITHUB_ENV"
+
+      - name: Sauvegarde de sécurité VÉRIFIÉE (avant toute écriture)
+        if: inputs.mode == 'correction'
+        env:
+          BACKUP_DIR: "backups-alignement"
+          KEEP: "0"
+        run: bash scripts/backup-db.sh
+
+      - name: Exécuter les contrôles / la correction contrôlée
+        run: |
+          mkdir -p rapport-alignement
+          if [ "${{ inputs.mode }}" = "correction" ]; then
+            npx tsx scripts/corriger-donnees.ts --mode=plan --out=rapport-alignement
+            npx tsx scripts/corriger-donnees.ts --mode=apply --out=rapport-alignement
+          else
+            npx tsx scripts/audit-donnees.ts --mode=${{ inputs.mode }} --out=rapport-alignement
+          fi
+
+      - name: Vérifier les relations et les contraintes après correction (§8-5)
+        if: inputs.mode == 'correction'
+        run: npx tsx scripts/audit-donnees.ts --mode=audit --out=rapport-alignement/post-correction
+
+      - name: Publier le rapport (artefact conservé 90 jours)
+        uses: actions/upload-artifact@v4
+        with:
+          name: alignement-donnees-${{ inputs.mode }}-${{ github.run_number }}
+          path: |
+            rapport-alignement/
+            backups-alignement/
+          if-no-files-found: error
+          retention-days: 90

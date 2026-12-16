@@ -131,7 +131,10 @@ export const TYPES_ANOMALIE: TypeAnomalieDef[] = [
     priorite: 'HAUTE',
     detail: "Dossier engagé EN_PAIEMENT sans rapprochement confirmé — Comptabilité saisit les montants, la Direction arbitre (confirmation, écart constaté ou dérogation justifiée). Statut du dossier inchangé tant que l'arbitrage n'est pas posé.",
     actions: ['SAISIR_RAPPROCHEMENT', 'DECISION_DIRECTION'],
-    champsCorrigibles: ['montantISA', 'referenceISA', 'montantCompta', 'referenceCompta'],
+    // dateRapprochement : la date du rapprochement est la date de la ligne
+    // confirmée qui en constitue la preuve (comme l'ancienne action
+    // SAISIR_RAPPROCHEMENT qui posait la date à la saisie des montants).
+    champsCorrigibles: ['montantISA', 'referenceISA', 'montantCompta', 'referenceCompta', 'dateRapprochement'],
   },
   {
     code: 'SOURCE_ISA_SANS_MONTANT',
