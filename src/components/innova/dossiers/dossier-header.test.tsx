@@ -148,6 +148,70 @@ describe('DossierHeader — sélecteur de statut aligné sur le circuit + verrou
   });
 });
 
+describe('DossierHeader — dérogation au passage en paiement (arbitrage direction 16/12/2026)', () => {
+  function rendreHeaderAvecEspion(
+    dossier: DossierDetail,
+    onStatutChange: (...args: unknown[]) => void = () => {},
+  ) {
+    return render(
+      <Dialog open>
+        <DossierHeader
+          dossier={dossier}
+          nbAlertesIa={0}
+          ongletActif="info"
+          onOngletChange={() => {}}
+          onStatutChange={onStatutChange}
+        />
+      </Dialog>,
+    );
+  }
+
+  it('sélectionner « En paiement » ouvre le dialog de dérogation (voie normale ou justifiée)', async () => {
+    const user = userEvent.setup();
+    rendreHeaderAvecEspion(dossierMinimal({ statut: 'EN_COMPTABILITE' }));
+    await user.click(screen.getByRole('combobox', { name: 'Changer le statut du dossier' }));
+    await user.click(await screen.findByRole('option', { name: 'En paiement' }));
+    expect(await screen.findByText('Passage en paiement')).toBeInTheDocument();
+    expect(screen.getByLabelText('Justification de la dérogation sans rapprochement confirmé')).toBeInTheDocument();
+  });
+
+  it('confirmer avec justification ≥ 20 caractères → EN_PAIEMENT + justificationDerogation', async () => {
+    const user = userEvent.setup();
+    const espion = vi.fn();
+    rendreHeaderAvecEspion(dossierMinimal({ statut: 'EN_COMPTABILITE' }), espion);
+    await user.click(screen.getByRole('combobox', { name: 'Changer le statut du dossier' }));
+    await user.click(await screen.findByRole('option', { name: 'En paiement' }));
+    const zone = await screen.findByLabelText('Justification de la dérogation sans rapprochement confirmé');
+    await user.type(zone, 'Imports ISA en retard — paiement urgent assumé, rattrapage planifié.');
+    await user.click(screen.getByRole('button', { name: 'Passer en paiement (dérogation justifiée)' }));
+    expect(espion).toHaveBeenCalledWith('EN_PAIEMENT', {
+      justificationDerogation: 'Imports ISA en retard — paiement urgent assumé, rattrapage planifié.',
+    });
+  });
+
+  it('confirmer sans justification (rapprochement confirmé) → EN_PAIEMENT sans extras', async () => {
+    const user = userEvent.setup();
+    const espion = vi.fn();
+    rendreHeaderAvecEspion(dossierMinimal({ statut: 'EN_COMPTABILITE' }), espion);
+    await user.click(screen.getByRole('combobox', { name: 'Changer le statut du dossier' }));
+    await user.click(await screen.findByRole('option', { name: 'En paiement' }));
+    await user.click(await screen.findByRole('button', { name: 'Passer en paiement' }));
+    expect(espion).toHaveBeenCalledWith('EN_PAIEMENT', undefined);
+  });
+
+  it('justification < 20 caractères : le bouton reste désactivé (garde miroir du serveur)', async () => {
+    const user = userEvent.setup();
+    const espion = vi.fn();
+    rendreHeaderAvecEspion(dossierMinimal({ statut: 'EN_COMPTABILITE' }), espion);
+    await user.click(screen.getByRole('combobox', { name: 'Changer le statut du dossier' }));
+    await user.click(await screen.findByRole('option', { name: 'En paiement' }));
+    const zone = await screen.findByLabelText('Justification de la dérogation sans rapprochement confirmé');
+    await user.type(zone, 'trop court');
+    expect(screen.getByRole('button', { name: /Passer en paiement/ })).toBeDisabled();
+    expect(espion).not.toHaveBeenCalled();
+  });
+});
+
 describe('DossierHeader — circuit visuel intégré', () => {
   it('affiche le repère du circuit avec l\'étape courante du dossier', () => {
     rendreHeader(dossierMinimal({ statut: 'EN_COMPTABILITE' }));

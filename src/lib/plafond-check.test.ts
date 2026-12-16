@@ -260,4 +260,24 @@ describe('Plafond annuel INDIVIDUEL (audit 2026-12 §12 — 3 500 000 Ar par bé
     expect(res.details.plafondIndividuel).toBe(5_000_000);
     expect(res.details.reliquatIndividuel).toBe(1_400_000); // 5 000 000 − 3 600 000
   });
+
+  it('colonne plafondIndividuelAnnuel NULL (défaut base) : retombe sur le cap GÉNÉRAL 3 500 000 Ar — jamais aucun cap', async () => {
+    dbMocks.societeFindUnique.mockResolvedValue({ plafondIndividuelAnnuel: null });
+    dbMocks.baremeFindFirst.mockResolvedValue(baremeValide(8_000_000));
+    dbMocks.baremeFindMany.mockResolvedValue([baremeValide(8_000_000)]);
+    // 3 600 000 consommés : la société n'a PAS de cap individuel paramétré
+    // (colonne NULL) — la valeur générale par défaut (3 500 000 Ar) s'applique
+    // (audit 2026-12 §12) : 3 600 000 > 3 500 000 → refus.
+    consommationParActe([], [{ montantPaye: 3_600_000, montantValide: 3_600_000, montantReclame: 3_600_000 }]);
+
+    const res = await verifierPlafondAnnuel({
+      assureId: ASSURE, societeId: SOCIETE, typeActe: 'CONSULTATION',
+      montantDemande: 10_000, datePrestation: new Date('2026-03-01'), dateReception: new Date('2026-03-01'),
+    });
+
+    expect(res.autorise).toBe(false);
+    expect(res.raison).toBe('PLAFOND_INDIVIDUEL_ATTEINT');
+    expect(res.details.plafondIndividuel).toBe(3_500_000);
+    expect(res.details.reliquatIndividuel).toBe(0);
+  });
 });
