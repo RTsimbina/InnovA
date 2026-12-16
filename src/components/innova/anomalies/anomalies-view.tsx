@@ -1,7 +1,8 @@
 'use client';
 
 /**
- * Vue « Suivi des anomalies » — audit 16/12/2026 §10-§11.
+ * Onglet « Suivi des anomalies » de la Table des Dossiers — audit 16/12/2026
+ * §10-§11 (conteneur : dossiers-view.tsx ; visibilité par niveau du module).
  * Espace de régularisation : chaque service ne voit que les anomalies de son
  * périmètre (filtrage serveur par rôle) ; le tableau de bord compte les
  * lignes réellement en base (sans doublon). Aucune correction automatique :

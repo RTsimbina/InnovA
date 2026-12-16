@@ -10,7 +10,11 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { RefreshCw, Search, AlertTriangle, X } from 'lucide-react';
+import { RefreshCw, Search, AlertTriangle, X, FileText, ClipboardList } from 'lucide-react';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useOngletUrl } from '@/lib/use-url-state';
+import { usePeutConsulter } from '@/lib/permissions-context';
+import AnomaliesView from './anomalies/anomalies-view';
 import { DOSSIER_STATUT_VALEURS } from '@/lib/statuts';
 import {
   paramsVersFiltresDossiers,
@@ -43,7 +47,8 @@ interface Dossier {
   gestionnaireCompta: { nom: string } | null;
 }
 
-export default function DossiersView() {
+/** Onglet « Liste des dossiers » — contenu historique de la Table des Dossiers. */
+function ListeDossiersOnglet() {
   const { queryString: qsPeriode } = usePeriode();
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -254,10 +259,6 @@ export default function DossiersView() {
 
   return (
     <div className="space-y-4">
-      <ViewHeader
-        titre="Table des Dossiers"
-        description="Tous les dossiers du circuit (réception → analyse technique → comptabilité → paiement). Cliquez sur une ligne — ou ouvrez-la au clavier avec Entrée — pour consulter et faire avancer un dossier."
-      />
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
@@ -464,6 +465,53 @@ export default function DossiersView() {
       {detailDossierId && (
         <DossierDetail dossierId={detailDossierId} onClose={fermerDetail} />
       )}
+    </div>
+  );
+}
+
+// ─── Conteneur « Table des Dossiers » ────────────────────────────────────────
+// Audit 16/12/2026 : le « Suivi des anomalies » vit DANS cette vue (onglet
+// adressable par URL /?vue=dossiers&onglet=anomalies — restauré par F5) et
+// n'est plus une navigation séparée. L'onglet n'apparaît que pour les rôles
+// dont le niveau effectif du module « anomalies » dépasse AUCUN (défauts de
+// la matrice : Administration, Direction, Responsables de service, Accueil,
+// Technique, Comptabilité — le Contrôle Santé : AUCUN → onglet absent).
+const ONGLETS_DOSSIERS = ['liste', 'anomalies'] as const;
+
+export default function DossiersView() {
+  const [onglet, setOnglet] = useOngletUrl(ONGLETS_DOSSIERS, 'liste');
+  const anomaliesVisible = usePeutConsulter('anomalies');
+
+  return (
+    <div className="space-y-4">
+      <ViewHeader
+        titre="Table des Dossiers"
+        description="Tous les dossiers du circuit (réception → analyse technique → comptabilité → paiement). Cliquez sur une ligne — ou ouvrez-la au clavier avec Entrée — pour consulter et faire avancer un dossier. L'onglet « Suivi des anomalies » regroupe, par service responsable, les régularisations à traiter."
+      />
+      <Tabs value={onglet} onValueChange={setOnglet} className="w-full">
+        <TabsList>
+          <TabsTrigger value="liste" className="gap-1.5">
+            <FileText className="h-4 w-4" />
+            <span className="hidden sm:inline">Liste des dossiers</span>
+            <span className="sm:hidden">Liste</span>
+          </TabsTrigger>
+          {anomaliesVisible && (
+            <TabsTrigger value="anomalies" className="gap-1.5">
+              <ClipboardList className="h-4 w-4" />
+              <span className="hidden sm:inline">Suivi des anomalies</span>
+              <span className="sm:hidden">Anomalies</span>
+            </TabsTrigger>
+          )}
+        </TabsList>
+        <TabsContent value="liste">
+          <ListeDossiersOnglet />
+        </TabsContent>
+        {anomaliesVisible && (
+          <TabsContent value="anomalies">
+            <AnomaliesView />
+          </TabsContent>
+        )}
+      </Tabs>
     </div>
   );
 }
