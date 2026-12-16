@@ -96,15 +96,17 @@ export function planifierRapprochement(
 
 /**
  * Planifie l'attribution du gestionnaire technique : preuve = entrée
- * d'historique PORTANT SON AUTEUR (auteurId fiable, ou nom exact correspondant
- * à UN SEUL utilisateur actif du service TECHNIQUE). Aucun nom n'est jamais
- * deviné, déduit ou attribué automatiquement sans correspondance certaine.
+ * d'historique PORTANT SON AUTEUR (auteurId fiable résolu vers un utilisateur
+ * actif, ou nom d'auteur exact). La valeur posée est celle du RÉFÉRENTIEL
+ * Gestionnaire (service TECHNIQUE) dont le nom correspond EXACTEMENT —
+ * gestionnaireTechniqueId référence la table Gestionnaire, jamais Utilisateur.
+ * Aucun nom n'est jamais deviné ni attribué sans correspondance certaine.
  */
 export function planifierGestionnaire(
   statutDossier: string,
   gestionnaireActuel: string | null,
   preuve: { auteurId: string | null; auteurNom: string | null; date: string },
-  utilisateur: { id: string; nom: string; role: string; actif: boolean } | null,
+  gestionnaire: { id: string; nom: string; service: string } | null,
 ): PlanCorrection {
   if (DOSSIERS_VERROUILLES.has(statutDossier)) {
     return { ok: false, raison: `Dossier clôturé (${statutDossier}) : aucune correction de champ` };
@@ -113,18 +115,14 @@ export function planifierGestionnaire(
   if (!preuve.auteurId && !preuve.auteurNom) {
     return { ok: false, raison: 'Preuve insuffisante : aucun auteur identifiable dans l\u2019historique' };
   }
-  if (preuve.auteurId) {
-    if (!utilisateur || utilisateur.id !== preuve.auteurId || !utilisateur.actif) {
-      return { ok: false, raison: 'Auteur d\u2019historique introuvable ou inactif' };
-    }
-  } else if (!utilisateur || !utilisateur.actif || utilisateur.role !== 'TECHNIQUE') {
-    return { ok: false, raison: 'Nom d\u2019auteur sans correspondance unique et active dans le service Technique' };
+  if (!gestionnaire || gestionnaire.service !== 'TECHNIQUE') {
+    return { ok: false, raison: 'Auteur d\u2019historique sans correspondance EXACTE unique dans le référentiel Gestionnaire (service Technique)' };
   }
   return {
     ok: true,
-    champs: [{ champ: 'gestionnaireTechniqueId', ancien: null, nouveau: utilisateur.id }],
-    preuveId: utilisateur.id,
-    preuve: `Entrée d\u2019historique du ${preuve.date.slice(0, 10)} portant l\u2019auteur identifié (${utilisateur.nom}, ${utilisateur.role} actif)`,
+    champs: [{ champ: 'gestionnaireTechniqueId', ancien: null, nouveau: gestionnaire.id }],
+    preuveId: gestionnaire.id,
+    preuve: `Entrée d\u2019historique du ${preuve.date.slice(0, 10)} portant l\u2019auteur identifié — correspondance exacte dans le référentiel Gestionnaire (service Technique : ${gestionnaire.nom})`,
   };
 }
 
