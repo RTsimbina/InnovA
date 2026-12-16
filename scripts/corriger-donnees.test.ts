@@ -16,7 +16,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   estPreuveValide, planifierRapprochement, planifierGestionnaire, normaliserNomComplet,
-} from './corriger-donnees';
+} from './regles-correction';
 
 const PREUVE_CONFIRMEE = {
   id: 'rapp-1', correspondance: 'CORRESPONDANCE', statutRapprochement: 'CONFIRME',
