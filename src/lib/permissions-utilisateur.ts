@@ -57,6 +57,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
   // ─── Administrateur système : administration complète de la plateforme ──
   ADMINISTRATEUR: {
     direction: TOUS,
+    anomalies: TOUS,  // suivi des anomalies à régulariser (audit 16/12/2026 §10)
     dossiers: TOUS,
     import: TOUS,
     technique: TOUS,
@@ -84,6 +85,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
   // applicatives des routes restent la seconde barrière.
   DIRECTION_GENERALE: {
     direction: C,
+    anomalies: M,  // suivi des anomalies à régulariser (audit 16/12/2026 §10)
     dossiers: M,
     import: M,
     technique: M,
@@ -110,6 +112,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
   // technique borné au service TECHNIQUE, réponse DIC gardée par la route.
   RESPONSABLE_SERVICE: {
     direction: C,
+    anomalies: M,  // suivi des anomalies à régulariser (audit 16/12/2026 §10)
     dossiers: M,
     import: M,
     technique: M,
@@ -136,6 +139,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
   // Finance (comptabilite/reporting) et configuration fermées.
   ACCUEIL: {
     direction: C,
+    anomalies: M,  // suivi des anomalies à régulariser (audit 16/12/2026 §10)
     dossiers: M,
     import: M,
     technique: C,
@@ -161,6 +165,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
   // circuit), finance fermée. Tableau de bord en CONSULTATION scopée.
   TECHNIQUE: {
     direction: C,
+    anomalies: M,  // suivi des anomalies à régulariser (audit 16/12/2026 §10)
     dossiers: M,
     import: C,
     technique: M,
@@ -186,6 +191,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
   // CONSULTATION (lecture actes). Configuration fermée.
   COMPTABILITE: {
     direction: C,
+    anomalies: M,  // suivi des anomalies à régulariser (audit 16/12/2026 §10)
     dossiers: M,
     import: C,
     technique: C,
@@ -212,6 +218,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
   // comptabilite + reporting fermés, jamais de montant au Contrôle Santé).
   SANTE: {
     direction: C,
+    anomalies: N,  // suivi des anomalies à régulariser (audit 16/12/2026 §10)
     dossiers: M,
     import: C,
     technique: C,
