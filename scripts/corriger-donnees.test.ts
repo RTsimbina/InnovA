@@ -107,7 +107,11 @@ describe('planifierGestionnaire — attribution sur preuve d\u2019auteur certain
   it('refuse un nom ambigu, sans correspondance ou sans service Technique — rien n\u2019est déduit', () => {
     expect(planifierGestionnaire('EN_ANALYSE', null, { auteurId: null, auteurNom: 'RAKOTO Jean', date: '2026-01-05' }, null).ok).toBe(false);
     expect(planifierGestionnaire('EN_ANALYSE', null, { auteurId: null, auteurNom: 'RAKOTO Jean', date: '2026-01-05' }, { id: 'g2', nom: 'RAKOTO Jean', service: 'COMPTABILITE' }).ok).toBe(false);
-    expect(planifierGestionnaire('EN_ANALYSE', null, { auteurId: 'autre', auteurNom: null, date: '2026-01-05' }, gest).ok).toBe(false);
+    // Sans gestionnaire résolu (l'auteurId seul ne suffit pas : le script
+    // résout d'abord le nom puis exige une correspondance exacte), refus.
+    const refus = planifierGestionnaire('EN_ANALYSE', null, { auteurId: 'autre', auteurNom: null, date: '2026-01-05' }, null);
+    expect(refus.ok).toBe(false);
+    expect(refus.raison).toContain('référentiel Gestionnaire');
     expect(planifierGestionnaire('EN_ANALYSE', null, { auteurId: null, auteurNom: null, date: '2026-01-05' }, gest).ok).toBe(false);
   });
 
