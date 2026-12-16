@@ -57,6 +57,9 @@ export interface ModulePermissionnable {
 export const MODULES_PERMISSIONNABLES: ModulePermissionnable[] = [
   { key: 'direction', label: 'Direction Générale', section: 'PILOTAGE' },
   { key: 'dossiers', label: 'Table des Dossiers', section: 'PILOTAGE' },
+  // Suivi des anomalies (audit 16/12/2026 §10) — l'espace se présente comme un
+  // onglet de la Table des Dossiers (?vue=dossiers&onglet=anomalies) ; le
+  // module gouverne la visibilité de l'onglet ET l'API /api/anomalies.
   { key: 'anomalies', label: 'Suivi des anomalies', section: 'PILOTAGE' },
   { key: 'import', label: 'Accueil', section: 'TRAITEMENT' },
   { key: 'technique', label: 'Service Technique', section: 'TRAITEMENT' },
