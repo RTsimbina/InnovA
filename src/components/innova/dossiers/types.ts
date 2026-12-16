@@ -62,6 +62,10 @@ export interface DossierDetail {
   referencePaiement: string | null;
   montantPaye: number | null;
   historiqueParsed: HistoriqueEntry[];
+  // ─── Audit 16/12/2026 §7 — complétude calculée côté serveur ────────────────
+  // États par champ (Renseigné / À renseigner / À vérifier / Non applicable),
+  // taux global et incohérences — voir src/lib/completude-dossier.ts.
+  completude?: import('@/lib/completude-dossier').CompletudeDossier;
   // ─── Circuit cible — priorité, exclusion, rapprochement ───────────────────
   priorite?: string;
   /** DIC en attente (compteur renvoyé par GET /api/dossiers/[id]/detail). */

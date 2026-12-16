@@ -6,6 +6,9 @@ import {
   refuserHorsPerimetre,
 } from "@/lib/data-isolation";
 import { masquerDossierPourRole } from "@/lib/services/serialisation-dossier";
+// Audit 16/12/2026 §7 — indicateur de complétude calculé CÔTÉ SERVEUR
+// (source unique : src/lib/completude-dossier.ts) et exposé dans la réponse.
+import { calculerCompletude } from "@/lib/completude-dossier";
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -103,7 +106,19 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       perimetre.restricted,
     );
 
-    return NextResponse.json(dossierSortie);
+    // ─── Audit 16/12/2026 §7 — complétude du dossier ────────────────────────
+    // Calculée depuis les données BRUTES du dossier (relations, historique,
+    // factures, compteur de justificatifs) — jamais depuis des valeurs par
+    // défaut. Le statut par champ sort du serveur : l'interface n'a qu'à
+    // l'afficher, aucune règle dupliquée côté client.
+    const completude = calculerCompletude({
+      ...dossier,
+      historiqueParsed,
+      nbJustificatifs: Array.isArray(dossier.justificatifs) ? dossier.justificatifs.length : 0,
+      dicEnAttente,
+    });
+
+    return NextResponse.json({ ...dossierSortie, completude });
   } catch (error) {
     console.error('[DOSSIER_DETAIL] Erreur:', error);
     return NextResponse.json({ erreur: "Erreur lors du chargement du dossier." }, { status: 500 });
