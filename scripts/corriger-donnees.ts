@@ -70,10 +70,16 @@ async function main() {
   });
   const dossierParId = new Map(dossiers.map(d => [d.id, d]));
 
-  // Utilisateurs actifs du service Technique (preuve par nom exact unique).
+  // Utilisateurs actifs du service Technique (résolution de l'auteurId) et
+  // référentiel Gestionnaire du service TECHNIQUE (la FK du dossier pointe
+  // vers Gestionnaire, pas Utilisateur).
   const utilisateursTechnique = await db.utilisateur.findMany({
     where: { role: 'TECHNIQUE', actif: true },
     select: { id: true, nom: true, role: true, actif: true },
+  });
+  const gestionnairesTechnique = await db.gestionnaire.findMany({
+    where: { service: 'TECHNIQUE' },
+    select: { id: true, nom: true, service: true },
   });
 
   const planApplique: unknown[] = [];
@@ -93,19 +99,25 @@ async function main() {
       // L'entrée la plus récente de l'intervention technique qui porte son auteur.
       const avecAuteur = [...entrees].reverse().find(e =>
         ['EN_ANALYSE', 'VALIDE'].includes(e.statut) && (e.userId || e.auteur));
-      let utilisateur = null;
+      // Nom de l'auteur identifié : auteurId résolu (utilisateur actif) ou nom
+      // d'auteur porté par l'historique — puis correspondance EXACTE unique
+      // dans le référentiel Gestionnaire (service TECHNIQUE).
+      let nomAuteur: string | null = null;
       if (avecAuteur?.userId) {
-        utilisateur = utilisateursTechnique.find(u => u.id === avecAuteur.userId) ?? null;
-      } else if (avecAuteur?.auteur) {
-        const cible = normaliserNomComplet(avecAuteur.auteur, null);
-        const matches = utilisateursTechnique.filter(u => normaliserNomComplet(u.nom) === cible);
-        utilisateur = matches.length === 1 ? matches[0] : null;
+        nomAuteur = utilisateursTechnique.find(u => u.id === avecAuteur.userId)?.nom ?? null;
+      }
+      nomAuteur = nomAuteur ?? avecAuteur?.auteur ?? null;
+      let gestionnaire = null;
+      if (nomAuteur) {
+        const cible = normaliserNomComplet(nomAuteur);
+        const matches = gestionnairesTechnique.filter(g => normaliserNomComplet(g.nom) === cible);
+        gestionnaire = matches.length === 1 ? matches[0] : null;
       }
       plan = planifierGestionnaire(
         dossier.statut,
         dossier.gestionnaireTechniqueId,
         { auteurId: avecAuteur?.userId ?? null, auteurNom: avecAuteur?.auteur ?? null, date: avecAuteur?.date ?? new Date().toISOString() },
-        utilisateur,
+        gestionnaire,
       );
     } else {
       // Preuve comptable : rapprochement(s) confirmé(s) × correspondance du dossier.

@@ -88,32 +88,32 @@ describe('planifierRapprochement — liste blanche, jamais d\u2019écrasement', 
   });
 });
 
-describe('planifierGestionnaire — attribution sur preuve d\u2019auteur certaine', () => {
-  const tech = { id: 'u-tech-1', nom: 'RAKOTO Jean', role: 'TECHNIQUE', actif: true };
+describe('planifierGestionnaire — attribution sur preuve d\u2019auteur certaine (référentiel Gestionnaire)', () => {
+  const gest = { id: 'gest-tech-1', nom: 'RAKOTO Jean', service: 'TECHNIQUE' };
 
   it('attribue sur auteurId fiable et actif', () => {
-    const plan = planifierGestionnaire('EN_ANALYSE', null, { auteurId: 'u-tech-1', auteurNom: null, date: '2026-01-05T08:00:00.000Z' }, tech);
+    const plan = planifierGestionnaire('EN_ANALYSE', null, { auteurId: 'u-tech-1', auteurNom: null, date: '2026-01-05T08:00:00.000Z' }, gest);
     expect(plan.ok).toBe(true);
-    expect(plan.champs).toEqual([{ champ: 'gestionnaireTechniqueId', ancien: null, nouveau: 'u-tech-1' }]);
+    expect(plan.champs).toEqual([{ champ: 'gestionnaireTechniqueId', ancien: null, nouveau: 'gest-tech-1' }]);
     expect(plan.preuve).toContain('RAKOTO Jean');
   });
 
   it('attribue sur un nom EXACT unique et actif du service Technique (preuve d\u2019historique)', () => {
-    const plan = planifierGestionnaire('EN_ANALYSE', null, { auteurId: null, auteurNom: 'RAKOTO Jean', date: '2026-01-05T08:00:00.000Z' }, tech);
+    const plan = planifierGestionnaire('EN_ANALYSE', null, { auteurId: null, auteurNom: 'RAKOTO Jean', date: '2026-01-05T08:00:00.000Z' }, gest);
     expect(plan.ok).toBe(true);
-    expect(plan.champs![0].nouveau).toBe('u-tech-1');
+    expect(plan.champs![0].nouveau).toBe('gest-tech-1');
   });
 
-  it('refuse un nom ambigu, un auteur inactif ou inconnu — rien n\u2019est déduit', () => {
+  it('refuse un nom ambigu, sans correspondance ou sans service Technique — rien n\u2019est déduit', () => {
     expect(planifierGestionnaire('EN_ANALYSE', null, { auteurId: null, auteurNom: 'RAKOTO Jean', date: '2026-01-05' }, null).ok).toBe(false);
-    expect(planifierGestionnaire('EN_ANALYSE', null, { auteurId: null, auteurNom: 'RAKOTO Jean', date: '2026-01-05' }, { ...tech, actif: false }).ok).toBe(false);
-    expect(planifierGestionnaire('EN_ANALYSE', null, { auteurId: 'autre', auteurNom: null, date: '2026-01-05' }, tech).ok).toBe(false);
-    expect(planifierGestionnaire('EN_ANALYSE', null, { auteurId: null, auteurNom: null, date: '2026-01-05' }, tech).ok).toBe(false);
+    expect(planifierGestionnaire('EN_ANALYSE', null, { auteurId: null, auteurNom: 'RAKOTO Jean', date: '2026-01-05' }, { id: 'g2', nom: 'RAKOTO Jean', service: 'COMPTABILITE' }).ok).toBe(false);
+    expect(planifierGestionnaire('EN_ANALYSE', null, { auteurId: 'autre', auteurNom: null, date: '2026-01-05' }, gest).ok).toBe(false);
+    expect(planifierGestionnaire('EN_ANALYSE', null, { auteurId: null, auteurNom: null, date: '2026-01-05' }, gest).ok).toBe(false);
   });
 
   it('refuse un gestionnaire déjà renseigné et un dossier clôturé', () => {
-    expect(planifierGestionnaire('EN_ANALYSE', 'u-tech-1', { auteurId: 'u-tech-1', auteurNom: null, date: '2026-01-05' }, tech).ok).toBe(false);
-    expect(planifierGestionnaire('PAYE', null, { auteurId: 'u-tech-1', auteurNom: null, date: '2026-01-05' }, tech).ok).toBe(false);
+    expect(planifierGestionnaire('EN_ANALYSE', 'gest-tech-1', { auteurId: 'u-tech-1', auteurNom: null, date: '2026-01-05' }, gest).ok).toBe(false);
+    expect(planifierGestionnaire('PAYE', null, { auteurId: 'u-tech-1', auteurNom: null, date: '2026-01-05' }, gest).ok).toBe(false);
   });
 });
 
