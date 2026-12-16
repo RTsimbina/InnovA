@@ -25,8 +25,15 @@ on:
           - audit
           - rescan
           - correction
+          - completude
+          - completude-correction
+      dossier_cible:
+        description: "Numéro de dossier à photographier (modes completude — vide = vue globale)"
+        type: string
+        required: false
+        default: ""
       confirmer_correction:
-        description: "Taper ALIGNER-DONNEES pour confirmer le mode=correction"
+        description: "Taper ALIGNER-DONNEES pour confirmer le mode=correction ou completude-correction"
         type: string
         required: false
         default: ""
@@ -67,7 +74,7 @@ jobs:
             echo "::error title=Confirmation manquante::Cochez « base_plateforme_confirmee » : la cible est la base de la plateforme (secret DATABASE_URL)."
             exit 1
           fi
-          if [ "${{ inputs.mode }}" = "correction" ] && [ "${{ inputs.confirmer_correction }}" != "ALIGNER-DONNEES" ]; then
+          if [ "${{ inputs.mode }}" = "correction" -o "${{ inputs.mode }}" = "completude-correction" ] && [ "${{ inputs.confirmer_correction }}" != "ALIGNER-DONNEES" ]; then
             echo "::error title=Confirmation manquante::Le mode=correction exige de taper ALIGNER-DONNEES (§8 : jamais de mise à jour sans validation préalable)."
             exit 1
           fi
@@ -79,7 +86,7 @@ jobs:
           echo "DATABASE_URL=${DATABASE_URL}" >> "$GITHUB_ENV"
 
       - name: Sauvegarde de sécurité VÉRIFIÉE (avant toute écriture)
-        if: inputs.mode == 'correction'
+        if: inputs.mode == 'correction' || inputs.mode == 'completude-correction'
         env:
           BACKUP_DIR: "backups-alignement"
           KEEP: "0"
@@ -88,15 +95,22 @@ jobs:
       - name: Exécuter les contrôles / la correction contrôlée
         run: |
           mkdir -p rapport-alignement
+          DOSSIER_ARG=""
+          if [ -n "${{ inputs.dossier_cible }}" ]; then DOSSIER_ARG="--dossier=${{ inputs.dossier_cible }}"; fi
           if [ "${{ inputs.mode }}" = "correction" ]; then
             npx tsx scripts/corriger-donnees.ts --mode=plan --out=rapport-alignement
             npx tsx scripts/corriger-donnees.ts --mode=apply --out=rapport-alignement
+          elif [ "${{ inputs.mode }}" = "completude" ]; then
+            npx tsx scripts/audit-completude.ts --mode=audit ${DOSSIER_ARG} --out=rapport-alignement
+          elif [ "${{ inputs.mode }}" = "completude-correction" ]; then
+            npx tsx scripts/audit-completude.ts --mode=audit ${DOSSIER_ARG} --out=rapport-alignement
+            npx tsx scripts/audit-completude.ts --mode=corriger ${DOSSIER_ARG} --out=rapport-alignement
           else
             npx tsx scripts/audit-donnees.ts --mode=${{ inputs.mode }} --out=rapport-alignement
           fi
 
       - name: Vérifier les relations et les contraintes après correction (§8-5)
-        if: inputs.mode == 'correction'
+        if: inputs.mode == 'correction' || inputs.mode == 'completude-correction'
         run: npx tsx scripts/audit-donnees.ts --mode=audit --out=rapport-alignement/post-correction
 
       - name: Publier le rapport (artefact conservé 90 jours)
