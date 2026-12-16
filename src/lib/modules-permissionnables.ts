@@ -182,3 +182,32 @@ export function plafondRole(role: string, vue: string): NiveauPermission {
   if (role === 'ADMINISTRATEUR') return 'ADMINISTRATION';
   return PLAFONDS_PAR_ROLE[role]?.[vue] ?? 'AUCUN';
 }
+
+/**
+ * Valide UNE surcharge demandée (fonction pure, partagée route ↔ tests) :
+ *   - la clé doit être un module permissionnable connu (refus par défaut) ;
+ *   - le niveau doit appartenir au référentiel des 4 niveaux ;
+ *   - le niveau ne doit JAMAIS dépasser le plafond du rôle cible (§5 : une
+ *     surcharge ne peut que restreindre le rôle ; « hors périmètre » refusé
+ *     côté serveur, pas seulement désactivé dans l'éditeur).
+ * Retourne null si la demande est recevable, sinon le message d'erreur 400.
+ */
+export function validerSurchargeDemandee(
+  roleCible: string,
+  vue: string,
+  niveau: NiveauPermission | null,
+): string | null {
+  if (!estModulePermissionnable(vue)) {
+    return `Module inconnu : ${vue}`;
+  }
+  if (niveau !== null && !NIVEAUX_PERMISSION.includes(niveau)) {
+    return `Niveau invalide pour ${vue} : ${String(niveau)}`;
+  }
+  if (niveau !== null) {
+    const plafond = plafondRole(roleCible, vue);
+    if (ORDRE_NIVEAU[niveau] > ORDRE_NIVEAU[plafond]) {
+      return `Niveau « ${niveau} » refusé pour « ${vue} » : il dépasse le périmètre du rôle ${roleCible} appliqué par le pare-feu (plafond : ${plafond}).`;
+    }
+  }
+  return null;
+}

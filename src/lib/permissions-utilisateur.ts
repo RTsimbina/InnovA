@@ -26,7 +26,7 @@
 
 import { db } from './db';
 import type { NiveauPermission } from './modules-permissionnables';
-import { ORDRE_NIVEAU, niveauAuMoins } from './modules-permissionnables';
+import { MODULES_PERMISSIONNABLES, ORDRE_NIVEAU, niveauAuMoins, plafondRole } from './modules-permissionnables';
 
 export type { NiveauPermission };
 
@@ -425,6 +425,31 @@ async function niveauxSurcharge(utilisateurId: string): Promise<Record<string, N
 
 // ─── Décision d'accès (branchée dans authorize.ts) ───────────────────────────
 
+/**
+ * Niveau EFFECTIF d'un compte sur un module (audit 16/12/2026 — règle du
+ * cahier §5 : « permission effective = permission autorisée par le rôle ET
+ * permission individuelle applicable »). Une surcharge ne peut JAMAIS porter
+ * le compte au-delà du plafond Edge de son rôle :
+ *   - au-delà, la surcharge est INOPÉRANTE (rognée au plafond) : les menus,
+ *     l'éditeur et le pare-feu présentent toujours le même niveau — les
+ *     droits affichés correspondent aux droits réellement appliqués ;
+ *   - en dessous, la surcharge restreint (AUCUN masque, CONSULTATION passe
+ *     le compte en lecture seule sur le module).
+ * Ce plafonnement s'applique donc aussi APRÈS un changement de rôle : les
+ * surcharges valides du RÔLE précédent ne dépassent plus le nouveau périmètre
+ * (le changement de rôle incrémente sessionVersion → nouveaux jetons).
+ */
+export function niveauEffectif(
+  role: string,
+  vue: string,
+  surcharge: NiveauPermission | undefined,
+): NiveauPermission {
+  const herite = niveauDefautRole(role, vue);
+  const brut = surcharge ?? herite;
+  const plafond = plafondRole(role, vue);
+  return ORDRE_NIVEAU[brut] > ORDRE_NIVEAU[plafond] ? plafond : brut;
+}
+
 export interface VerdictSurcharge {
   /** true = requête autorisée par la matrice (ou hors matrice). */
   ok: boolean;
@@ -456,7 +481,7 @@ export async function verifierPermissionUtilisateur(
 
   const surcharges = await niveauxSurcharge(utilisateurId);
   const surcharge = surcharges[vue];
-  const effectif: NiveauPermission = surcharge ?? niveauDefautRole(role, vue);
+  const effectif = niveauEffectif(role, vue, surcharge);
 
   if (niveauAuMoins(effectif, requis)) return { ok: true, surcharge: Boolean(surcharge) };
 
@@ -472,15 +497,26 @@ export async function verifierPermissionUtilisateur(
 
 // ─── Niveaux effectifs (menus + éditeur) ─────────────────────────────────────
 
-/** Niveaux EFFECTIFS d'un utilisateur (défauts de rôle + surcharges). */
+/** Niveaux EFFECTIFS d'un utilisateur (défauts de rôle + surcharges, plafonnés). */
 export async function niveauxEffectifs(role: string, utilisateurId: string): Promise<Record<string, NiveauPermission>> {
   const surcharges = await niveauxSurcharge(utilisateurId);
+  return niveauxEffectifsDepuis(role, surcharges);
+}
+
+/**
+ * Résolution PURE des niveaux effectifs depuis un jeu de surcharges donné
+ * (registre CANONIQUE des modules — un rôle interne inconnu ou incomplet
+ * reçoit AUCUN partout : fail-closed, au lieu d'hériter silencieusement de
+ * surcharges non plafonnées). Utilisée par la décision d'accès ET par la
+ * lecture avant/après de la sauvegarde (une seule lecture base de chaque côté).
+ */
+export function niveauxEffectifsDepuis(
+  role: string,
+  surcharges: Record<string, NiveauPermission>,
+): Record<string, NiveauPermission> {
   const effectifs: Record<string, NiveauPermission> = {};
-  for (const vue of Object.keys(DEFAUTS_PAR_ROLE[role] ?? {})) {
-    effectifs[vue] = niveauDefautRole(role, vue);
-  }
-  for (const [vue, niveau] of Object.entries(surcharges)) {
-    effectifs[vue] = niveau;
+  for (const m of MODULES_PERMISSIONNABLES) {
+    effectifs[m.key] = niveauEffectif(role, m.key, surcharges[m.key]);
   }
   return effectifs;
 }
@@ -494,9 +530,37 @@ export interface ResultatSauvegarde {
 }
 
 /**
+ * État journalisé d'un module : niveau effectif ET origine (héritage du rôle
+ * ou surcharge individuelle). La diff du Journal de Bord (diffFields compare
+ * les chaînes) détecte ainsi une modification même quand le NIVEAU ne change
+ * pas — surcharge posée à l'égal de l'héritage, réinitialisation d'une
+ * surcharge équivalente — qui serait sinon une écriture en base sans trace.
+ */
+function etatAvecOrigine(
+  effectifs: Record<string, NiveauPermission>,
+  surcharges: Record<string, NiveauPermission>,
+): Record<string, string> {
+  const etat: Record<string, string> = {};
+  for (const [vue, niveau] of Object.entries(effectifs)) {
+    etat[vue] = surcharges[vue] !== undefined
+      ? `${niveau} — surcharge individuelle`
+      : `${niveau} — héritage du rôle`;
+  }
+  return etat;
+}
+
+/**
  * Pose / retire les surcharges d'un utilisateur. `null` = retour à l'héritage
- * du rôle (ligne supprimée). Les changements sont journalisés via
- * logAuditOperation (import paresseux pour éviter tout cycle).
+ * du rôle (ligne supprimée).
+ *
+ * Garanties (cahier §7-§10) :
+ *   - TRANSACTION unique : un échec à mi-course n'écrit RIEN (état partiel
+ *     impossible) et la réponse n'est jamais un succès trompeur ;
+ *   - refus fail-closed d'un compte externe (portails : hors matrice) ;
+ *   - journalisation par module avec l'ORIGINE (héritage / surcharge /
+ *     réinitialisation), sous un même operationId ;
+ *   - invalidation du cache de décision APRÈS le commit (révocation immédiate,
+ *     jamais l'inverse : une requête parallèle ne relit pas un état périmé).
  */
 export async function sauvegarderPermissions(
   utilisateurId: string,
@@ -504,45 +568,65 @@ export async function sauvegarderPermissions(
   permissions: Record<string, NiveauPermission | null>,
   accordePar: { id: string; nom: string; role: string },
   request?: Request,
+  cibleNom?: string,
 ): Promise<ResultatSauvegarde> {
   const { logAuditOperation } = await import('./audit-log');
 
-  const avant = await niveauxEffectifs(roleCible, utilisateurId);
-  const anciennesSurcharges = await db.permissionUtilisateur.findMany({
+  // Défense en profondeur : les portails externes (isolation serveur) ne sont
+  // jamais modifiés via la matrice, même si la garde de la route était contournée.
+  if (!roleSoumisMatrice(roleCible)) {
+    return { ok: false, erreur: 'Les comptes de portail (externes) sont hors matrice.' };
+  }
+
+  const surchargesAvantLignes = await db.permissionUtilisateur.findMany({
     where: { utilisateurId },
     select: { vue: true, niveau: true },
   });
+  const surchargesAvant: Record<string, NiveauPermission> = {};
+  for (const l of surchargesAvantLignes) surchargesAvant[l.vue] = l.niveau as NiveauPermission;
+  const avantEffectifs = niveauxEffectifsDepuis(roleCible, surchargesAvant);
 
-  for (const [vue, niveau] of Object.entries(permissions)) {
-    if (niveau === null) {
-      await db.permissionUtilisateur.deleteMany({ where: { utilisateurId, vue } });
-    } else {
-      await db.permissionUtilisateur.upsert({
-        where: { utilisateurId_vue: { utilisateurId, vue } },
-        create: { utilisateurId, vue, niveau, accordeParId: accordePar.id },
-        update: { niveau, accordeParId: accordePar.id },
-      });
+  // ─── Écritures ATOMIQUES (§7-7 : jamais de succès partiel) ──────────────────
+  await db.$transaction(async (tx) => {
+    for (const [vue, niveau] of Object.entries(permissions)) {
+      if (niveau === null) {
+        await tx.permissionUtilisateur.deleteMany({ where: { utilisateurId, vue } });
+      } else {
+        await tx.permissionUtilisateur.upsert({
+          where: { utilisateurId_vue: { utilisateurId, vue } },
+          create: { utilisateurId, vue, niveau, accordeParId: accordePar.id },
+          update: { niveau, accordeParId: accordePar.id },
+        });
+      }
     }
-  }
+  });
 
+  // Le cache ne peut être invalidé qu'APRÈS le commit : une requête parallèle
+  // relit alors l'état frais depuis la base (révocation immédiate, §7-8).
   invaliderCachePermissions(utilisateurId);
-  const apres = await niveauxEffectifs(roleCible, utilisateurId);
+  const surchargesApresLignes = await db.permissionUtilisateur.findMany({
+    where: { utilisateurId },
+    select: { vue: true, niveau: true },
+  });
+  const surchargesApres: Record<string, NiveauPermission> = {};
+  for (const l of surchargesApresLignes) surchargesApres[l.vue] = l.niveau as NiveauPermission;
+  const apresEffectifs = niveauxEffectifsDepuis(roleCible, surchargesApres);
 
-  // Traçabilité (règle 6) : l'ancien/nouvel état COMPLET est journalisé ;
-  // diffFields produit une ligne par module réellement modifié.
+  // ─── Traçabilité (§10) : une ligne PAR MODULE modifié, niveau + origine ─────
   await logAuditOperation({
     entite: 'Utilisateur',
     entiteId: utilisateurId,
     action: 'MODIFICATION',
-    ancien: avant,
-    nouveau: apres,
+    ancien: etatAvecOrigine(avantEffectifs, surchargesAvant),
+    nouveau: etatAvecOrigine(apresEffectifs, surchargesApres),
     modifiePar: accordePar.nom,
     modifieParId: accordePar.id,
     roleUtilisateur: accordePar.role,
     module: 'Accès & Permissions',
-    objet: 'Matrice des accès',
+    objet: cibleNom ? `Matrice des accès — ${cibleNom}` : 'Matrice des accès',
+    motif: 'Surcharges individuelles : pose (surcharge), retour à l\u2019héritage (réinitialisation)',
     request,
   });
 
-  return { ok: true, effectifs: apres };
+  return { ok: true, effectifs: apresEffectifs };
 }
