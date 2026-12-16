@@ -89,7 +89,7 @@ describe('planifierRapprochement — liste blanche, jamais d\u2019écrasement', 
 });
 
 describe('planifierGestionnaire — attribution sur preuve d\u2019auteur certaine', () => {
-  const tech = { id: 'u-tech-1', nom: 'RAKOTO', prenom: 'Jean', role: 'TECHNIQUE', actif: true };
+  const tech = { id: 'u-tech-1', nom: 'RAKOTO Jean', role: 'TECHNIQUE', actif: true };
 
   it('attribue sur auteurId fiable et actif', () => {
     const plan = planifierGestionnaire('EN_ANALYSE', null, { auteurId: 'u-tech-1', auteurNom: null, date: '2026-01-05T08:00:00.000Z' }, tech);
