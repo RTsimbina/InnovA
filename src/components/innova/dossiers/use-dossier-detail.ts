@@ -50,11 +50,18 @@ export function useDossierDetail({ dossierId, onClose }: UseDossierDetailOptions
 
   // Workflow REÇU 2026-12 : le changement de statut peut porter des extras
   // (motif de rejet, destinataire + motif de retour, affectation nominative du
-  // médecin-conseil) exigés par les gardes serveur. Toute erreur API est
-  // affichée telle quelle (message explicite).
+  // médecin-conseil, justification de dérogation sans rapprochement confirmé
+  // — arbitrage direction 16/12/2026, option B) exigés par les gardes serveur.
+  // Toute erreur API est affichée telle quelle (message explicite).
   const changerStatut = useCallback(async (
     nouveauStatut: string,
-    extras?: { motifRejet?: string; retourDestinataireId?: string; retourMotif?: string; santeAssigneeId?: string | null },
+    extras?: {
+      motifRejet?: string;
+      retourDestinataireId?: string;
+      retourMotif?: string;
+      santeAssigneeId?: string | null;
+      justificationDerogation?: string;
+    },
   ) => {
     try {
       const res = await fetch(`/api/dossiers/${dossierId}`, {

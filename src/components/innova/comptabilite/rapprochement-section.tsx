@@ -41,6 +41,21 @@ interface LigneRapprochement {
   };
 }
 
+/** Dossier dérogé — liste d'attente de rapprochement (arbitrage direction 16/12/2026). */
+interface AttenteDossier {
+  dossierId: string;
+  numeroDossier: string;
+  statut: string;
+  beneficiaire: string;
+  societe?: string | null;
+  prestataire?: string | null;
+  montantReclame?: number | string | null;
+  montantISA?: number | string | null;
+  montantCompta?: number | string | null;
+  dateDerogation?: string | null;
+  justificationDerogation?: string | null;
+}
+
 function parseAnomalies(anomalies: string): string[] {
   try {
     const parsed = JSON.parse(anomalies);
@@ -64,6 +79,12 @@ export default function RapprochementSection() {
   const [confirmationId, setConfirmationId] = useState<string | null>(null);
   const [justification, setJustification] = useState('');
   const [envoiConfirmation, setEnvoiConfirmation] = useState(false);
+  // Arbitrage direction 16/12/2026 (option B) : liste d'attente des dossiers
+  // dérogés (passés EN_PAIEMENT sans rapprochement confirmé) — chargée à
+  // l'ouverture du panneau, rafraîchie après chaque rapprochement.
+  const [attenteOuverte, setAttenteOuverte] = useState(false);
+  const [attente, setAttente] = useState<AttenteDossier[]>([]);
+  const [attenteLoading, setAttenteLoading] = useState(false);
 
   const charger = useCallback(async () => {
     setLoading(true);
@@ -83,7 +104,25 @@ export default function RapprochementSection() {
     }
   }, []);
 
+  const chargerAttente = useCallback(async () => {
+    setAttenteLoading(true);
+    try {
+      const res = await fetch('/api/comptabilite/rapprochement/attente');
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.erreur ?? `Erreur ${res.status}`);
+      }
+      const data = await res.json();
+      setAttente(Array.isArray(data.attente) ? data.attente : []);
+    } catch (e) {
+      setErreur(e instanceof Error ? e.message : 'Erreur inconnue');
+    } finally {
+      setAttenteLoading(false);
+    }
+  }, []);
+
   useEffect(() => { charger(); }, [charger]);
+  useEffect(() => { if (attenteOuverte) chargerAttente(); }, [attenteOuverte, chargerAttente]);
 
   const lancerRapprochement = async () => {
     setLance(true);
@@ -102,6 +141,7 @@ export default function RapprochementSection() {
         `${data.passageEnPaiement} dossier(s) passé(s) EN_PAIEMENT automatiquement.`,
       );
       charger();
+      if (attenteOuverte) chargerAttente();
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Erreur inconnue');
     } finally {
@@ -142,6 +182,15 @@ export default function RapprochementSection() {
             <Button variant="outline" size="sm" className="h-7 text-xs" onClick={charger}>
               <RefreshCw className="h-3 w-3 mr-1" />Actualiser
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs"
+              onClick={() => setAttenteOuverte((o) => !o)}
+              aria-expanded={attenteOuverte}
+            >
+              Liste d&apos;attente des dérogations{attenteOuverte ? ` (${attente.length})` : ''}
+            </Button>
             <Button size="sm" className="h-7 text-xs" disabled={lance} onClick={lancerRapprochement}>
               <GitCompareArrows className="h-3 w-3 mr-1" />
               {lance ? 'Rapprochement…' : 'Lancer le rapprochement'}
@@ -151,11 +200,52 @@ export default function RapprochementSection() {
         <p className="text-xs text-muted-foreground mt-1">
           EN_PAIEMENT exige un rapprochement CONFIRMÉ des deux sources (ISA + Comptabilité) —
           jamais un simple import ni une affectation. Un rapprochement partiel doit être vérifié
-          puis confirmé avec justification écrite.
+          puis confirmé avec justification écrite. Arbitrage direction 16/12/2026 : en cas de
+          rapprochement absent, une dérogation justifiée (≥ 20 caractères) permet le passage en
+          paiement — journalisée, avec rattrapage suivi dans la liste d&apos;attente.
         </p>
       </CardHeader>
       <CardContent>
         {message && <p className="text-xs text-brand-700 dark:text-brand-300 mb-3">{message}</p>}
+        {attenteOuverte && (
+          <div className="mb-4 border rounded-lg p-3 space-y-2 bg-muted/30">
+            <p className="text-xs font-medium">
+              Dossiers dérogés — passés EN_PAIEMENT sans rapprochement confirmé
+              (rattrapage attendu) : {attenteLoading ? 'chargement…' : attente.length}
+            </p>
+            {!attenteLoading && attente.length === 0 && (
+              <p className="text-xs text-muted-foreground">
+                Aucun dossier dérogé en attente — tous les dossiers EN_PAIEMENT / PAYÉ
+                disposent d&apos;un rapprochement confirmé.
+              </p>
+            )}
+            {!attenteLoading && attente.map((a) => (
+              <div key={a.dossierId} className="border rounded p-2 space-y-1 text-xs bg-background">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <span className="font-medium">
+                    <span className="font-mono text-brand-600">{a.numeroDossier}</span>
+                    <span className="mx-2 text-muted-foreground">—</span>
+                    {a.beneficiaire}
+                    {a.societe && <span className="text-muted-foreground"> ({a.societe})</span>}
+                  </span>
+                  <Badge variant="outline" className="bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800 text-[10px]">
+                    {statutLabel(a.statut)}
+                  </Badge>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 text-muted-foreground">
+                  <span>ISA : <span className="font-medium text-foreground">{montant(a.montantISA)}</span></span>
+                  <span>Compta : <span className="font-medium text-foreground">{montant(a.montantCompta)}</span></span>
+                  <span>Dossier : <span className="font-medium text-foreground">{montant(a.montantReclame)}</span></span>
+                  <span>Prestataire : <span className="font-medium text-foreground">{a.prestataire || '—'}</span></span>
+                </div>
+                <p className="text-muted-foreground">
+                  Dérogation {a.dateDerogation ? new Date(a.dateDerogation).toLocaleDateString('fr-FR') : ''} —
+                  justification : « {a.justificationDerogation || 'non conservée (cas antérieur à l\u2019arbitrage)'} »
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
         {loading ? (
           <div className="space-y-2">
             {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-14 w-full" />)}

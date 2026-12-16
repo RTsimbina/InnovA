@@ -103,6 +103,7 @@ export async function PATCH(
       montantPaye,
       datePaiement,
       referencePaiement,
+      justificationDerogation,
     } = parsed.data;
 
     // ─── Workflow REÇU 2026-12 — Étape 4 : DISPATCHING technique ────────────
@@ -523,6 +524,10 @@ export async function PATCH(
     const updateData: Record<string, unknown> = {};
     const assignComments: string[] = [];
     const commentaireStatut: string[] = [];
+    // Arbitrage direction 16/12/2026 (option B) : justification retenue pour
+    // un passage EN_PAIEMENT sans rapprochement confirmé — null si la
+    // transition suit la voie normale (rapprochement confirmé).
+    let derogationSansRapprochement: string | null = null;
 
     // BIZ-1 : montant validé applicatif après ce PATCH (null si absent/vidé)
     const nouveauMontantValide = montantValide !== undefined ? (montantValide || null) : null;
@@ -562,37 +567,61 @@ export async function PATCH(
       // affectation : le dernier rapprochement du dossier doit être CONFIRMÉ
       // (automatiquement — CORRESPONDANCE sans anomalie — ou manuellement avec
       // justification pour un rapprochement partiel vérifié).
+      // Arbitrage direction 16/12/2026 (option B — dérogation encadrée) : en
+      // l'absence de rapprochement confirmé VALABLE, la Comptabilité peut
+      // passer le dossier EN_PAIEMENT en assumant une DÉROGATION justifiée
+      // (≥ 20 caractères) : tracée dans l'historique (append-only) et le
+      // journal d'audit avec la mention « SANS rapprochement confirmé », le
+      // dossier reste en liste d'attente de rapprochement (rattrapage) et le
+      // rapprochement CONFIRMÉ demeure obligatoire avant PAYÉ.
       if (existing.statut === 'EN_COMPTABILITE' && statutEffectif === 'EN_PAIEMENT') {
         const dernierRapprochement = await db.rapprochementLigne.findFirst({
           where: { dossierId: id, statutRapprochement: RAPPROCHEMENT_STATUTS.CONFIRME },
           orderBy: { date: 'desc' },
         });
-        if (!dernierRapprochement) {
+        const rapprochementValable = !!dernierRapprochement
+          && (dernierRapprochement.correspondance === RAPPROCHEMENT_CORRESPONDANCES.CORRESPONDANCE
+            || !!dernierRapprochement.justificationConfirmation);
+        const justificationDerogationTexte = (justificationDerogation ?? '').trim();
+
+        if (rapprochementValable) {
+          commentaireStatut.push(
+            `EN_PAIEMENT — rapprochement ISA × Comptabilité confirmé (${dernierRapprochement!.correspondance}, ` +
+            `écart : ${dernierRapprochement!.ecart ?? 0})`,
+          );
+        } else if (justificationDerogationTexte.length > 0 && justificationDerogationTexte.length < 20) {
           return NextResponse.json(
             {
-              erreur: 'Transition bloquée : aucun rapprochement ISA × Comptabilité CONFIRMÉ pour ce dossier. ' +
-                'Lancez le rapprochement (POST /api/comptabilite/rapprochement) puis confirmez-le.',
-              raison: 'RAPPROCHEMENT_REQUIS',
+              erreur: 'Dérogation refusée : la justification d\u2019un passage en paiement SANS rapprochement confirmé ' +
+                'doit compter au moins 20 caractères (motif vérifiable, engagement de rattrapage).',
+              raison: 'DEROGATION_JUSTIFICATION_INSUFFISANTE',
             },
             { status: 422 }
           );
-        }
-        if (dernierRapprochement.correspondance !== RAPPROCHEMENT_CORRESPONDANCES.CORRESPONDANCE
-            && !dernierRapprochement.justificationConfirmation) {
+        } else if (!rapprochementValable && justificationDerogationTexte.length === 0) {
+          const messageBlocage = dernierRapprochement
+            ? 'Transition bloquée : le rapprochement du dossier est PARTIEL (écarts détectés) et n\u2019a pas été ' +
+              'confirmé manuellement avec justification. Aucun passage automatique en paiement d\u2019un rapprochement incomplet.'
+            : 'Transition bloquée : aucun rapprochement ISA × Comptabilité CONFIRMÉ pour ce dossier. ' +
+              'Lancez le rapprochement (POST /api/comptabilite/rapprochement) puis confirmez-le.';
           return NextResponse.json(
             {
-              erreur: 'Transition bloquée : le rapprochement du dossier est PARTIEL (écarts détectés) et n\u2019a pas été ' +
-                'confirmé manuellement avec justification. Aucun passage automatique en paiement d\u2019un rapprochement incomplet.',
-              raison: 'RAPPROCHEMENT_INCOMPLET',
-              anomalies: JSON.parse(dernierRapprochement.anomalies || '[]'),
+              erreur: messageBlocage +
+                ' Dérogation possible (arbitrage direction 16/12/2026) : renvoyez la transition avec ' +
+                'justificationDerogation (≥ 20 caractères) — le passage en paiement SANS rapprochement confirmé ' +
+                'sera journalisé et le dossier restera en liste d\u2019attente de rapprochement.',
+              raison: dernierRapprochement ? 'RAPPROCHEMENT_INCOMPLET' : 'RAPPROCHEMENT_REQUIS',
+              ...(dernierRapprochement ? { anomalies: JSON.parse(dernierRapprochement.anomalies || '[]') } : {}),
             },
             { status: 422 }
           );
+        } else {
+          derogationSansRapprochement = justificationDerogationTexte;
+          commentaireStatut.push(
+            `EN_PAIEMENT — DÉROGATION SANS rapprochement confirmé (arbitrage direction 16/12/2026) — ` +
+            `justification : ${justificationDerogationTexte}`,
+          );
         }
-        commentaireStatut.push(
-          `EN_PAIEMENT — rapprochement ISA × Comptabilité confirmé (${dernierRapprochement.correspondance}, ` +
-          `écart : ${dernierRapprochement.ecart ?? 0})`,
-        );
       }
 
       // ─── Circuit cible §1 : PAYÉ = preuve comptable ───────────────────────
@@ -1210,14 +1239,19 @@ export async function PATCH(
           commentaire: (retourMotif ?? '').trim(),
         });
       } else if (statutEffectif === 'EN_PAIEMENT') {
-        // Audit §10 : le passage EN_PAIEMENT (rapprochement ISA × Compta
-        // confirmé) est notifié au créateur et au collaborateur technique.
+        // Audit §10 + arbitrage direction 16/12/2026 : le passage EN_PAIEMENT
+        // (rapprochement confirmé OU dérogation justifiée) est notifié au
+        // créateur et au collaborateur technique — le libellé distingue les
+        // deux voies.
+        const voiePaiement = derogationSansRapprochement
+          ? 'dérogation SANS rapprochement confirmé — justification enregistrée dans le dossier, rapprochement de rattrapage attendu'
+          : 'rapprochement ISA × Comptabilité confirmé';
         await creerNotifications(tx, {
           ...baseNotification,
           destinataireIds: [existing.createurId, existing.techniqueAssigneeId],
           type: NOTIFICATION_TYPES.PAIEMENT_EN_COURS,
           titre: 'Dossier en cours de paiement',
-          message: `${sujetDossier} est entré dans le circuit de paiement (rapprochement ISA × Comptabilité confirmé).`,
+          message: `${sujetDossier} est entré dans le circuit de paiement (${voiePaiement}).`,
           commentaire: commentaireStatut.join(' ; ') || null,
         });
       } else if (statutEffectif === 'PAYE') {
@@ -1288,6 +1322,25 @@ export async function PATCH(
       nouveau: valeursEnvoyees,
       request,
     });
+
+    // Arbitrage direction 16/12/2026 (option B — dérogation encadrée) : le
+    // passage EN_PAIEMENT sans rapprochement confirmé est une action
+    // financière sensible — entrée DÉDIÉE dans le journal d'audit, avec la
+    // justification complète et la mention explicite « SANS rapprochement
+    // confirmé » (le diff générique ci-dessus ne porte pas la justification,
+    // qui n'est pas un champ de la table Dossier).
+    if (derogationSansRapprochement) {
+      await logAuditOperation({
+        entite: 'Dossier', entiteId: id, action: 'MODIFICATION',
+        modifiePar: auditNom, modifieParId: auditId,
+        objet: `${existing.numeroDossier} passé EN_PAIEMENT SANS rapprochement confirmé (dérogation encadrée — arbitrage direction 16/12/2026)`,
+        societeId: existing.societeId,
+        motif: derogationSansRapprochement,
+        ancien: { statut: existing.statut, rapprochementConfirme: false },
+        nouveau: { statut: 'EN_PAIEMENT', derogationSansRapprochement: true, justification: derogationSansRapprochement },
+        request,
+      });
+    }
 
     return NextResponse.json(updated);
   } catch (error) {

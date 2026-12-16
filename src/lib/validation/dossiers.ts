@@ -133,6 +133,15 @@ export const dossierUpdateSchema = z.object({
   montantPaye: montantNonNegatifOptionnel,
   datePaiement: dateOptionnelle,
   referencePaiement: texteOptionnel(100),
+  // ─── Arbitrage direction 16/12/2026 — Option B : dérogation encadrée ────────
+  // Passage EN_PAIEMENT SANS rapprochement confirmé, autorisé UNIQUEMENT avec
+  // une justification ≥ 20 caractères (garde serveur DEROGATION_*). La
+  // justification est tracée dans l'historique du dossier (append-only) et le
+  // journal d'audit avec la mention explicite « SANS rapprochement confirmé » ;
+  // le dossier reste en liste d'attente de rapprochement (GET
+  // /api/comptabilite/rapprochement/attente) jusqu'au rattrapage. Le
+  // rapprochement CONFIRMÉ reste obligatoire avant la transition PAYÉ.
+  justificationDerogation: texteOptionnel(2000),
 });
 
 export type DossierUpdateInput = z.infer<typeof dossierUpdateSchema>;

@@ -18,7 +18,7 @@ import { Textarea } from '@/components/ui/textarea';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
-import { Ban, Undo2, Stethoscope, ArrowRightLeft } from 'lucide-react';
+import { Ban, Undo2, Stethoscope, ArrowRightLeft, Banknote } from 'lucide-react';
 
 interface UtilisateurAnnuaire { id: string; nom: string; email: string; role: string }
 
@@ -181,6 +181,76 @@ export function DialogRetour({
 
 /** Valeur sentinelle : transmission à TOUTE l'équipe médicale (sans affectation nominative). */
 const SERVICE_SANTE = '__service__';
+
+/**
+ * Dialogue PASSAGE EN PAIEMENT — dérogation encadrée (arbitrage direction
+ * 16/12/2026, option B). La voie normale (rapprochement ISA × Comptabilité
+ * CONFIRMÉ) reste sans justification ; sans rapprochement confirmé, la
+ * Comptabilité peut assumer une DÉROGATION justifiée (≥ 20 caractères) :
+ * passage tracé dans l'historique et le journal d'audit avec la mention
+ * « SANS rapprochement confirmé », dossier maintenu en liste d'attente de
+ * rapprochement jusqu'au rattrapage, rapprochement toujours exigé avant PAYÉ.
+ * Gardes serveur identiques (DEROGATION_JUSTIFICATION_INSUFFISANTE).
+ */
+export function DialogDerogationPaiement({
+  ouvert, onClose, onConfirm,
+}: {
+  ouvert: boolean;
+  onClose: () => void;
+  /** Justification non vide (≥ 20 caractères) = dérogation ; null = voie normale. */
+  onConfirm: (justificationDerogation: string | null) => void;
+}) {
+  const [justification, setJustification] = useState('');
+  // Monté UNIQUEMENT quand la décision EN_PAIEMENT est ouverte (dossier-header) :
+  // l'état démarre vierge à chaque ouverture — aucun effect de reset requis.
+  const saisie = justification.trim();
+  // Voie normale (justification vide) OU dérogation valable (≥ 20 caractères)
+  // — toute longueur intermédiaire désactive le bouton pour éviter un refus
+  // serveur évitable (DEROGATION_JUSTIFICATION_INSUFFISANTE).
+  const voieNormale = saisie.length === 0;
+  const derogationValable = saisie.length >= 20;
+  const valide = voieNormale || derogationValable;
+
+  return (
+    <Dialog open={ouvert} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-base">
+            <Banknote className="h-4 w-4 text-emerald-600" />
+            Passage en paiement
+          </DialogTitle>
+          <DialogDescription>
+            La voie normale exige un rapprochement ISA × Comptabilité CONFIRMÉ :
+            laissez la justification vide si le dossier en dispose. Sinon, une
+            DÉROGATION encadrée est possible — justification écrite obligatoire
+            (20 caractères minimum) : passage journalisé « SANS rapprochement
+            confirmé », dossier maintenu en liste d&apos;attente de rapprochement
+            jusqu&apos;au rattrapage, rapprochement toujours exigé avant le statut
+            Payé.
+          </DialogDescription>
+        </DialogHeader>
+        <Textarea
+          value={justification}
+          onChange={(e) => setJustification(e.target.value)}
+          placeholder="Dérogation : motif vérifiable (imports ISA/SAGE en retard, urgence assumée…) — laisser vide si le rapprochement est confirmé"
+          rows={4}
+          aria-label="Justification de la dérogation sans rapprochement confirmé"
+        />
+        {!voieNormale && !derogationValable && (
+          <p className="text-xs text-amber-700 dark:text-amber-300">
+            Dérogation : {20 - saisie.length} caractère(s) supplémentaire(s) requis (20 minimum).
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" size="sm" onClick={onClose}>Annuler</Button>
+          <Button size="sm" disabled={!valide} onClick={() => onConfirm(derogationValable ? saisie : null)}>
+            {derogationValable ? 'Passer en paiement (dérogation justifiée)' : 'Passer en paiement'}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 /**
  * Dialogue AFFECTATION MÉDECIN-CONSEIL (refonte espaces de travail) — ouvert à

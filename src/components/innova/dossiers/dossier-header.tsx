@@ -27,7 +27,7 @@ import { DOSSIER_STATUT_VALEURS, DOSSIER_TRANSITIONS, roleAutoriseTransitionDoss
 import { useAuth } from '@/lib/auth-context';
 import { usePeutModifier } from '@/lib/permissions-context';
 import { categorieDossierUi } from './categorie-dossier';
-import { DialogAffectationSante, DialogRejet, DialogRetour } from './dialogs-decision';
+import { DialogAffectationSante, DialogRejet, DialogRetour, DialogDerogationPaiement } from './dialogs-decision';
 import type { DossierDetail } from './types';
 import CircuitDossier from './circuit-dossier';
 
@@ -40,7 +40,13 @@ interface DossierHeaderProps {
   onOngletChange: (onglet: OngletDossier) => void;
   onStatutChange: (
     statut: string,
-    extras?: { motifRejet?: string; retourDestinataireId?: string; retourMotif?: string; santeAssigneeId?: string | null },
+    extras?: {
+      motifRejet?: string;
+      retourDestinataireId?: string;
+      retourMotif?: string;
+      santeAssigneeId?: string | null;
+      justificationDerogation?: string;
+    },
   ) => void;
 }
 
@@ -68,7 +74,7 @@ export default function DossierHeader({
   // (rejet / retour / réorientation DCI) — null = aucune dialog, transitions
   // simples directes.
   const [decisionOuverte, setDecisionOuverte] = useState<
-    'REJETE' | 'RETOURNE_GESTIONNAIRE' | 'RETOURNE_DIRECTEUR_MEDICAL' | 'TRANSMIS_DCI_COMPTA' | 'EN_ANALYSE' | null
+    'REJETE' | 'RETOURNE_GESTIONNAIRE' | 'RETOURNE_DIRECTEUR_MEDICAL' | 'TRANSMIS_DCI_COMPTA' | 'EN_ANALYSE' | 'EN_PAIEMENT' | null
   >(null);
 
   const onglets: { key: OngletDossier; label: string; icon: typeof FileText }[] = [
@@ -139,6 +145,12 @@ export default function DossierHeader({
                   // médecin-conseil (ou transmet à toute l'équipe) — le serveur
                   // applique les mêmes gardes (rôle + transition + compte actif).
                   setDecisionOuverte('EN_ANALYSE');
+                } else if (v === 'EN_PAIEMENT') {
+                  // Arbitrage direction 16/12/2026 (option B) : le passage en
+                  // paiement ouvre le dialog de dérogation — justification
+                  // vide (voie normale, rapprochement confirmé) ou justifiée
+                  // (dérogation journalisée, ≥ 20 caractères).
+                  setDecisionOuverte('EN_PAIEMENT');
                 } else {
                   onStatutChange(v);
                 }
@@ -197,6 +209,22 @@ export default function DossierHeader({
           }
         }}
       />
+
+      {/* Arbitrage direction 16/12/2026 (option B) : le dialog de dérogation
+          n'est monté QUE pendant la décision EN_PAIEMENT — justification vide
+          (voie normale, rapprochement confirmé) ou justifiée (dérogation
+          journalisée, ≥ 20 caractères). Montage conditionnel : état frais à
+          chaque ouverture. */}
+      {decisionOuverte === 'EN_PAIEMENT' && (
+        <DialogDerogationPaiement
+          ouvert
+          onClose={() => setDecisionOuverte(null)}
+          onConfirm={(justificationDerogation) => {
+            setDecisionOuverte(null);
+            onStatutChange('EN_PAIEMENT', justificationDerogation ? { justificationDerogation } : undefined);
+          }}
+        />
+      )}
 
       {/* Circuit cible : où en est le dossier (cartographie §1 / §5) —
           pastille ambre tant qu'une demande d'informations complémentaires (DIC) attend */}

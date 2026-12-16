@@ -183,6 +183,109 @@ describe('Circuit cible — garde RAPPROCHEMENT_REQUIS pour EN_PAIEMENT', () => 
       expect.objectContaining({ data: expect.objectContaining({ statut: 'EN_PAIEMENT' }) }),
     );
   });
+
+  // ─── Arbitrage direction 16/12/2026 (option B) — dérogation encadrée ────────
+
+  it('dérogation sans rapprochement confirmé + justification ≥ 20 caractères → EN_PAIEMENT tracé « DÉROGATION SANS rapprochement confirmé »', async () => {
+    dbMocks.rapprochementFindFirst.mockResolvedValue(null);
+
+    const res = await PATCH(requetePatch({
+      statut: 'EN_PAIEMENT',
+      justificationDerogation: 'Imports ISA en retard — paiement urgent assumé, rattrapage planifié.',
+    }, 'COMPTABILITE'), CONTEXTE);
+
+    expect(res.status).toBe(200);
+    const data = txMocks.dossierUpdate.mock.calls[0][0].data;
+    expect(data.statut).toBe('EN_PAIEMENT');
+    const historique = JSON.parse(data.historique);
+    expect(historique.some((h: { commentaire: string }) =>
+      h.commentaire.includes('DÉROGATION SANS rapprochement confirmé'))).toBe(true);
+    expect(historique.some((h: { commentaire: string }) =>
+      h.commentaire.includes('rattrapage planifié'))).toBe(true);
+  });
+
+  it('dérogation avec justification < 20 caractères → 422 DEROGATION_JUSTIFICATION_INSUFFISANTE', async () => {
+    dbMocks.rapprochementFindFirst.mockResolvedValue(null);
+
+    const res = await PATCH(requetePatch({
+      statut: 'EN_PAIEMENT',
+      justificationDerogation: 'trop court',
+    }, 'COMPTABILITE'), CONTEXTE);
+
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.raison).toBe('DEROGATION_JUSTIFICATION_INSUFFISANTE');
+    expect(txMocks.dossierUpdate).not.toHaveBeenCalled();
+  });
+
+  it('sans rapprochement NI dérogation → 422 avec le message actionnable mentionnant la dérogation possible', async () => {
+    dbMocks.rapprochementFindFirst.mockResolvedValue(null);
+
+    const res = await PATCH(requetePatch({ statut: 'EN_PAIEMENT' }, 'COMPTABILITE'), CONTEXTE);
+
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.raison).toBe('RAPPROCHEMENT_REQUIS');
+    expect(body.erreur).toContain('Dérogation possible');
+    expect(txMocks.dossierUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rapprochement PARTIEL non justifié + dérogation → EN_PAIEMENT autorisé (dossier maintenu en liste d\u2019attente)', async () => {
+    dbMocks.rapprochementFindFirst.mockResolvedValue({
+      correspondance: 'PARTIELLE',
+      justificationConfirmation: null,
+      ecart: null,
+      anomalies: '["ECART_MONTANT"]',
+    });
+
+    const res = await PATCH(requetePatch({
+      statut: 'EN_PAIEMENT',
+      justificationDerogation: 'Écart connu et couvert par la facture de régularisation du prestataire.',
+    }, 'COMPTABILITE'), CONTEXTE);
+
+    expect(res.status).toBe(200);
+    const data = txMocks.dossierUpdate.mock.calls[0][0].data;
+    const historique = JSON.parse(data.historique);
+    expect(historique.some((h: { commentaire: string }) =>
+      h.commentaire.includes('DÉROGATION SANS rapprochement confirmé'))).toBe(true);
+  });
+
+  it('la dérogation est journalisée dans l\u2019audit (mention explicite « SANS rapprochement confirmé » + justification complète)', async () => {
+    dbMocks.rapprochementFindFirst.mockResolvedValue(null);
+
+    await PATCH(requetePatch({
+      statut: 'EN_PAIEMENT',
+      justificationDerogation: 'Imports ISA en retard — paiement urgent assumé, rattrapage planifié.',
+    }, 'COMPTABILITE'), CONTEXTE);
+
+    const { logAuditOperation } = await import('@/lib/audit-log');
+    const appelDerogation = (logAuditOperation as ReturnType<typeof vi.fn>).mock.calls
+      .map((c) => c[0])
+      .find((p: { objet?: string }) => (p.objet ?? '').includes('SANS rapprochement confirmé'));
+    expect(appelDerogation).toBeTruthy();
+    expect(appelDerogation.motif).toContain('rattrapage planifié');
+    expect(appelDerogation.nouveau).toMatchObject({
+      statut: 'EN_PAIEMENT',
+      derogationSansRapprochement: true,
+    });
+  });
+
+  it('voie normale (rapprochement confirmé) → AUCUNE entrée d\u2019audit de dérogation', async () => {
+    dbMocks.rapprochementFindFirst.mockResolvedValue({
+      correspondance: 'CORRESPONDANCE',
+      justificationConfirmation: null,
+      ecart: null,
+      anomalies: '[]',
+    });
+
+    await PATCH(requetePatch({ statut: 'EN_PAIEMENT' }, 'COMPTABILITE'), CONTEXTE);
+
+    const { logAuditOperation } = await import('@/lib/audit-log');
+    const appelDerogation = (logAuditOperation as ReturnType<typeof vi.fn>).mock.calls
+      .map((c) => c[0])
+      .find((p: { objet?: string }) => (p.objet ?? '').includes('SANS rapprochement confirmé'));
+    expect(appelDerogation).toBeUndefined();
+  });
 });
 
 // ─── §1 — PAYE : preuve comptable obligatoire ────────────────────────────────
