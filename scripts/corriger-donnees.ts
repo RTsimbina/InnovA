@@ -73,7 +73,7 @@ async function main() {
   // Utilisateurs actifs du service Technique (preuve par nom exact unique).
   const utilisateursTechnique = await db.utilisateur.findMany({
     where: { role: 'TECHNIQUE', actif: true },
-    select: { id: true, nom: true, prenom: true, role: true, actif: true },
+    select: { id: true, nom: true, role: true, actif: true },
   });
 
   const planApplique: unknown[] = [];
@@ -98,7 +98,7 @@ async function main() {
         utilisateur = utilisateursTechnique.find(u => u.id === avecAuteur.userId) ?? null;
       } else if (avecAuteur?.auteur) {
         const cible = normaliserNomComplet(avecAuteur.auteur, null);
-        const matches = utilisateursTechnique.filter(u => normaliserNomComplet(u.nom, u.prenom) === cible);
+        const matches = utilisateursTechnique.filter(u => normaliserNomComplet(u.nom) === cible);
         utilisateur = matches.length === 1 ? matches[0] : null;
       }
       plan = planifierGestionnaire(

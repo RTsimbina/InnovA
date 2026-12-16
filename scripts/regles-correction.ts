@@ -104,7 +104,7 @@ export function planifierGestionnaire(
   statutDossier: string,
   gestionnaireActuel: string | null,
   preuve: { auteurId: string | null; auteurNom: string | null; date: string },
-  utilisateur: { id: string; nom: string; prenom: string | null; role: string; actif: boolean } | null,
+  utilisateur: { id: string; nom: string; role: string; actif: boolean } | null,
 ): PlanCorrection {
   if (DOSSIERS_VERROUILLES.has(statutDossier)) {
     return { ok: false, raison: `Dossier clôturé (${statutDossier}) : aucune correction de champ` };
@@ -124,14 +124,14 @@ export function planifierGestionnaire(
     ok: true,
     champs: [{ champ: 'gestionnaireTechniqueId', ancien: null, nouveau: utilisateur.id }],
     preuveId: utilisateur.id,
-    preuve: `Entrée d\u2019historique du ${preuve.date.slice(0, 10)} portant l\u2019auteur identifié (${utilisateur.nom}${utilisateur.prenom ? ' ' + utilisateur.prenom : ''}, ${utilisateur.role} actif)`,
+    preuve: `Entrée d\u2019historique du ${preuve.date.slice(0, 10)} portant l\u2019auteur identifié (${utilisateur.nom}, ${utilisateur.role} actif)`,
   };
 }
 
 /** Normalise un nom complet pour comparaison exacte (même règle que la
  * détection SQL : accents retirés, espaces réduits, minuscules). */
-export function normaliserNomComplet(nom: string, prenom: string | null | undefined): string {
-  return `${nom} ${prenom ?? ''}`
+export function normaliserNomComplet(nom: string, suffixe: string | null | undefined = ''): string {
+  return `${nom} ${suffixe ?? ''}`
     .replace(/\s+/g, ' ').trim()
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
