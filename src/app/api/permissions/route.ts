@@ -17,9 +17,8 @@ import { db } from '@/lib/db';
 import { getUserInfoFromRequest } from '@/lib/audit-log';
 import {
   MODULES_PERMISSIONNABLES,
-  NIVEAUX_PERMISSION,
-  ORDRE_NIVEAU,
   plafondRole,
+  validerSurchargeDemandee,
   type NiveauPermission,
 } from '@/lib/modules-permissionnables';
 import { niveauxEffectifs, sauvegarderPermissions } from '@/lib/permissions-utilisateur';
@@ -55,19 +54,35 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const [effectifs, surcharges] = await Promise.all([
-    niveauxEffectifs(utilisateur.role, utilisateur.id),
-    db.permissionUtilisateur.findMany({
-      where: { utilisateurId },
-      select: { vue: true, niveau: true, accordeParId: true, updatedAt: true },
-      orderBy: { vue: 'asc' },
-    }),
-  ]);
+  // Surcharges : dictionnaire (vue → niveau) pour l'éditeur + métadonnées de
+  // traçabilité (accordée par, date) — l'éditeur distingue alors TOUJOURS
+  // l'héritage du rôle d'une surcharge enregistrée (audit 16/12/2026).
+  const lignesSurcharges = await db.permissionUtilisateur.findMany({
+    where: { utilisateurId },
+    select: { vue: true, niveau: true, accordeParId: true, updatedAt: true },
+    orderBy: { vue: 'asc' },
+  });
+  const surcharges: Record<string, NiveauPermission> = {};
+  const accordeurIds = [...new Set(lignesSurcharges.map(l => l.accordeParId).filter((v): v is string => Boolean(v)))];
+  const accordeurs = accordeurIds.length
+    ? (await db.utilisateur.findMany({ where: { id: { in: accordeurIds } }, select: { id: true, nom: true } })) ?? []
+    : [];
+  const accordeurParId = new Map(accordeurs.map(a => [a.id, a.nom]));
+  const surchargesMeta: Record<string, { accordeParNom: string | null; accordeLe: string | null }> = {};
+  for (const l of lignesSurcharges) {
+    surcharges[l.vue] = l.niveau as NiveauPermission;
+    surchargesMeta[l.vue] = {
+      accordeParNom: l.accordeParId ? (accordeurParId.get(l.accordeParId) ?? null) : null,
+      accordeLe: l.updatedAt.toISOString(),
+    };
+  }
+
+  const effectifs = await niveauxEffectifs(utilisateur.role, utilisateur.id);
 
   const plafonds: Record<string, NiveauPermission> = {};
   for (const m of MODULES_PERMISSIONNABLES) plafonds[m.key] = plafondRole(utilisateur.role, m.key);
 
-  return NextResponse.json({ utilisateur, effectifs, surcharges, plafonds });
+  return NextResponse.json({ utilisateur, effectifs, surcharges, surchargesMeta, plafonds });
 }
 
 export async function PUT(request: NextRequest) {
@@ -109,26 +124,12 @@ export async function PUT(request: NextRequest) {
     );
   }
 
-  // Validation : clés de modules connues, niveaux du référentiel, plafond Edge.
+  // Validation : clés de modules connues, niveaux du référentiel, plafond
+  // Edge du rôle cible (fonction pure partagée — testée unitairement).
   const propres: Record<string, NiveauPermission | null> = {};
   for (const [vue, niveau] of Object.entries(permissions)) {
-    if (!MODULES_PERMISSIONNABLES.some(m => m.key === vue)) {
-      return NextResponse.json({ erreur: `Module inconnu : ${vue}` }, { status: 400 });
-    }
-    if (niveau !== null && !NIVEAUX_PERMISSION.includes(niveau as NiveauPermission)) {
-      return NextResponse.json({ erreur: `Niveau invalide pour ${vue} : ${niveau}` }, { status: 400 });
-    }
-    if (niveau !== null) {
-      const plafond = plafondRole(cible.role, vue);
-      if (ORDRE_NIVEAU[niveau as NiveauPermission] > ORDRE_NIVEAU[plafond]) {
-        return NextResponse.json(
-          {
-            erreur: `Niveau « ${niveau} » refusé pour « ${vue} » : il dépasse le périmètre du rôle ${cible.role} appliqué par le pare-feu (plafond : ${plafond}).`,
-          },
-          { status: 400 },
-        );
-      }
-    }
+    const erreur = validerSurchargeDemandee(cible.role, vue, niveau as NiveauPermission | null);
+    if (erreur) return NextResponse.json({ erreur }, { status: 400 });
     propres[vue] = niveau as NiveauPermission | null;
   }
 
@@ -142,6 +143,7 @@ export async function PUT(request: NextRequest) {
       role: administrateur.role ?? 'ADMINISTRATEUR',
     },
     request,
+    cible.nom,
   );
 
   return NextResponse.json({ ok: true, effectifs: resultat.effectifs });

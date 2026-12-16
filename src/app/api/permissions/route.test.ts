@@ -20,6 +20,7 @@ const dbMocks = vi.hoisted(() => ({
   permissionFindMany: vi.fn(),
   permissionUpsert: vi.fn(),
   permissionDeleteMany: vi.fn(),
+  transaction: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -33,6 +34,9 @@ vi.mock('@/lib/db', () => ({
       upsert: dbMocks.permissionUpsert,
       deleteMany: dbMocks.permissionDeleteMany,
     },
+    // Sauvegarde ATOMIQUE (audit 16/12/2026) : le client de transaction
+    // délègue aux mêmes spies que db (écritures comptées une fois).
+    $transaction: dbMocks.transaction,
   },
 }));
 
@@ -73,6 +77,15 @@ beforeEach(() => {
   vi.clearAllMocks();
   auditMocks.getUserInfoFromRequest.mockResolvedValue(ADMIN);
   auditMocks.logAuditOperation.mockResolvedValue('op-1');
+  // La transaction exécute le callback avec un client déléguant aux mêmes
+  // spies (Prisma) — les écritures sont comptées une seule fois.
+  dbMocks.transaction.mockImplementation((cb: (tx: unknown) => Promise<void>) =>
+    cb({
+      permissionUtilisateur: {
+        upsert: (...a: unknown[]) => dbMocks.permissionUpsert(...a),
+        deleteMany: (...a: unknown[]) => dbMocks.permissionDeleteMany(...a),
+      },
+    }));
 });
 
 // ─── GET ─────────────────────────────────────────────────────────────────────
@@ -91,9 +104,9 @@ describe('GET /api/permissions', () => {
 
   it('détail : effectifs = défauts du rôle + surcharges, plafonds fournis', async () => {
     dbMocks.utilisateurFindUnique.mockResolvedValue(DG_USER);
-    dbMocks.permissionFindMany
-      .mockResolvedValueOnce([{ vue: 'comptabilite', niveau: 'CONSULTATION', accordeParId: 'admin1', updatedAt: new Date() }])
-      .mockResolvedValueOnce([{ vue: 'comptabilite', niveau: 'CONSULTATION', accordeParId: 'admin1', updatedAt: new Date() }]);
+    // Traçabilité : le nom de l'accordeur est résolu côté serveur.
+    dbMocks.utilisateurFindMany.mockResolvedValue([ADMIN]);
+    dbMocks.permissionFindMany.mockResolvedValue([{ vue: 'comptabilite', niveau: 'CONSULTATION', accordeParId: 'admin1', updatedAt: new Date('2026-12-16T09:00:00Z') }]);
     const res = await GET(reqGet('https://innova.test/api/permissions?utilisateurId=u-dg'));
     expect(res.status).toBe(200);
     const data = await res.json();
@@ -104,6 +117,13 @@ describe('GET /api/permissions', () => {
     expect(data.plafonds.comptabilite).toBe('MODIFICATION');  // plafond Edge DG = défaut hérité
     expect(data.plafonds.utilisateurs).toBe('MODIFICATION');  // baseline complète = défaut hérité
     expect(data.plafonds.portail).toBe('AUCUN');              // module réservé à l'ADMINISTRATEUR
+    // Surcharges normalisées en DICTIONNAIRE (vue → niveau) + métadonnées :
+    // l'éditeur distingue l'héritage d'une surcharge et affiche l'accordeur.
+    expect(data.surcharges).toEqual({ comptabilite: 'CONSULTATION' });
+    expect(data.surchargesMeta.comptabilite).toEqual({
+      accordeParNom: 'Admin InnovA',
+      accordeLe: '2026-12-16T09:00:00.000Z',
+    });
   });
 
   it('404 pour un utilisateur inconnu', async () => {
@@ -122,14 +142,13 @@ describe('GET /api/permissions', () => {
 // ─── PUT ─────────────────────────────────────────────────────────────────────
 
 describe('PUT /api/permissions', () => {
-  it('enregistre une surcharge CONSULTATION ≤ plafond et journalise', async () => {
+  it('enregistre une surcharge CONSULTATION ≤ plafond dans UNE transaction et journalise', async () => {
     dbMocks.utilisateurFindUnique.mockResolvedValue(DG_USER);
     dbMocks.permissionFindMany
-      .mockResolvedValueOnce([])   // surcharges avant (niveauxEffectifs)
-      .mockResolvedValueOnce([])   // surcharges brutes avant
-      .mockResolvedValue([{ vue: 'technique', niveau: 'CONSULTATION', accordeParId: 'admin1', updatedAt: new Date() }]);
+      .mockResolvedValueOnce([])   // surcharges AVANT l'écriture
+      .mockResolvedValue([{ vue: 'technique', niveau: 'CONSULTATION', accordeParId: 'admin1', updatedAt: new Date() }]); // APRÈS écriture
     dbMocks.permissionUpsert.mockResolvedValue({});
-    dbMocks.permissionDeleteMany.mockResolvedValue({});
+    dbMocks.permissionDeleteMany.mockResolvedValue({ count: 1 });
 
     const res = await PUT(reqPut('https://innova.test/api/permissions', {
       utilisateurId: 'u-dg',
@@ -138,6 +157,8 @@ describe('PUT /api/permissions', () => {
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.ok).toBe(true);
+    // Atomicité §7 : les écritures passent par UNE transaction.
+    expect(dbMocks.transaction).toHaveBeenCalledTimes(1);
     expect(dbMocks.permissionUpsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { utilisateurId_vue: { utilisateurId: 'u-dg', vue: 'technique' } },
       create: expect.objectContaining({ niveau: 'CONSULTATION', accordeParId: 'admin1' }),
@@ -148,7 +169,12 @@ describe('PUT /api/permissions', () => {
       entite: 'Utilisateur',
       entiteId: 'u-dg',
       action: 'MODIFICATION',
+      objet: expect.stringContaining('DG Randria'), // l'utilisateur CONCERNÉ est nommé (§10)
     }));
+    // Journalisation §10 : l'ORIGINE (héritage / surcharge) accompagne le niveau.
+    const params = auditMocks.logAuditOperation.mock.calls[0][0];
+    expect(params.nouveau['technique']).toBe('CONSULTATION — surcharge individuelle');
+    expect(params.ancien['technique']).toBe('MODIFICATION — héritage du rôle');
   });
 
   it('400 si un module est inconnu', async () => {

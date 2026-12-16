@@ -21,10 +21,12 @@ export interface UtilisateurInterne {
 
 export interface DetailPermissions {
   utilisateur: UtilisateurInterne;
-  /** Niveaux EFFECTIFS (héritage + surcharges) par module. */
+  /** Niveaux EFFECTIFS (héritage + surcharges, plafonnés au périmètre) par module. */
   effectifs: Record<string, NiveauPermission>;
   /** Surcharges brutes enregistrées (vue → niveau). */
   surcharges: Record<string, NiveauPermission>;
+  /** Traçabilité d'une surcharge (accordée par / date) — vue → métadonnées. */
+  surchargesMeta: Record<string, { accordeParNom: string | null; accordeLe: string | null }>;
   /** Plafond Edge par module (au-delà = hors périmètre du rôle). */
   plafonds: Record<string, NiveauPermission>;
 }
@@ -71,6 +73,7 @@ export function usePermissions() {
           utilisateur: data.utilisateur,
           effectifs: data.effectifs ?? {},
           surcharges: data.surcharges ?? {},
+          surchargesMeta: data.surchargesMeta ?? {},
           plafonds: data.plafonds ?? {},
         });
       })
@@ -102,6 +105,9 @@ export function usePermissions() {
     });
   }, []);
 
+  /** Annule TOUTES les modifications non enregistrées (§11). */
+  const annulerTout = useCallback(() => setBrouillon({}), []);
+
   /** Niveau affiché pour un module (brouillon sinon effectif). */
   const niveauAffiche = useCallback((vue: string): NiveauPermission => {
     const prop = brouillon[vue];
@@ -127,8 +133,7 @@ export function usePermissions() {
       }
       toast.success(`Permissions enregistrées et journalisées (${modifications} module${modifications > 1 ? 's' : ''}).`);
       setBrouillon({});
-      // Rafraîchir le détail (niveaux effectifs + surcharges à jour)
-      setSelectionId(id => id); // no-op : le détail est rechargé ci-dessous
+      // Rafraîchir le détail (niveaux effectifs + surcharges + métadonnées à jour)
       const r2 = await fetch(`/api/permissions?utilisateurId=${selectionId}`);
       if (r2.ok) {
         const d2 = await r2.json();
@@ -136,6 +141,7 @@ export function usePermissions() {
           utilisateur: d2.utilisateur,
           effectifs: d2.effectifs ?? {},
           surcharges: d2.surcharges ?? {},
+          surchargesMeta: d2.surchargesMeta ?? {},
           plafonds: d2.plafonds ?? {},
         });
       }
@@ -152,7 +158,7 @@ export function usePermissions() {
     recherche, setRecherche,
     selectionId, setSelectionId,
     detail,
-    brouillon, proposer, annulerProposition, niveauAffiche,
+    brouillon, proposer, annulerProposition, annulerTout, niveauAffiche,
     modifications,
     enregistrer, enregistrement,
     chargement, chargementDetail,

@@ -133,15 +133,26 @@ export default function PermissionsView() {
                 </p>
               )}
             </div>
-            <Button
-              size="sm"
-              onClick={p.enregistrer}
-              disabled={p.modifications === 0 || p.enregistrement || !detail}
-              className="h-8 text-xs"
-            >
-              {p.enregistrement && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
-              Enregistrer{p.modifications > 0 ? ` (${p.modifications})` : ''}
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={p.annulerTout}
+                disabled={p.modifications === 0 || p.enregistrement || !detail}
+                className="h-8 text-xs"
+              >
+                Annuler
+              </Button>
+              <Button
+                size="sm"
+                onClick={p.enregistrer}
+                disabled={p.modifications === 0 || p.enregistrement || !detail}
+                className="h-8 text-xs"
+              >
+                {p.enregistrement && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+                Enregistrer{p.modifications > 0 ? ` (${p.modifications})` : ''}
+              </Button>
+            </div>
           </CardHeader>
           <CardContent className="p-0">
             {!detail ? (
@@ -203,9 +214,31 @@ export default function PermissionsView() {
                                     à enregistrer
                                   </Badge>
                                 ) : posee ? (
-                                  <Badge variant="outline" className="text-[10px] border-brand-200 text-brand-700">
-                                    surcharge active
-                                  </Badge>
+                                  (() => {
+                                    const sur = detail.surcharges[m.key];
+                                    const inoperante = sur !== undefined && ORDRE_NIVEAU[sur] > ORDRE_NIVEAU[plafond];
+                                    const meta = detail.surchargesMeta?.[m.key];
+                                    const quand = meta?.accordeLe ? new Date(meta.accordeLe).toLocaleString('fr-FR') : '';
+                                    const infobulle = [
+                                      `Surcharge : ${NIVEAU_LABELS[sur ?? 'AUCUN']}`,
+                                      `accordée par ${meta?.accordeParNom ?? '—'}${quand ? ` le ${quand}` : ''}`,
+                                      inoperante
+                                        ? `dépasse le périmètre du rôle : le niveau appliqué côté serveur est « ${NIVEAU_LABELS[plafond]} » (plafond)`
+                                        : null,
+                                    ].filter(Boolean).join(' — ');
+                                    return (
+                                      <Badge
+                                        variant="outline"
+                                        title={infobulle}
+                                        className={cn('text-[10px]',
+                                          inoperante
+                                            ? 'border-destructive/40 text-destructive bg-destructive/5'
+                                            : 'border-brand-200 text-brand-700')}
+                                      >
+                                        {inoperante ? 'surcharge inopérante (plafond du rôle)' : 'surcharge active'}
+                                      </Badge>
+                                    );
+                                  })()
                                 ) : (
                                   <span className="text-[11px] text-muted-foreground">héritage du rôle</span>
                                 )}
@@ -226,7 +259,10 @@ export default function PermissionsView() {
               <p className="text-[11px] text-muted-foreground leading-relaxed">
                 Les niveaux au-dessus du périmètre du rôle sont désactivés : la garde du
                 pare-feu serveur reste la limite haute (aucune surcharge ne contourne les
-                règles de sécurité). Les comptes de portail (externes) ne figurent pas
+                règles de sécurité). Après un changement de rôle, une surcharge héritée de
+                l&apos;ancien périmètre qui dépasserait le nouveau reste enregistrée mais devient
+                INOPÉRANTE : le niveau réellement appliqué est plafonné au rôle (badge
+                « surcharge inopérante »). Les comptes de portail (externes) ne figurent pas
                 dans cette matrice : leur isolation est appliquée côté serveur par liaison.
               </p>
             </div>
