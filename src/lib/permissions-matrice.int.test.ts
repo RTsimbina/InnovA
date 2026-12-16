@@ -6,7 +6,7 @@
  * Sans DATABASE_URL, la suite est SAUTÉE (skipIf).
  *
  * Scénarios (cahier corrigé du 16/12/2026) :
- *   - chargement des permissions d'un utilisateur (registre des 20 modules) ;
+ *   - chargement des permissions d'un utilisateur (registre des 19 modules) ;
  *   - héritage du rôle (aucune ligne de surcharge en base tant que rien n'a
  *     été posé explicitement) ;
  *   - création d'une surcharge individuelle + application immédiate côté
@@ -79,7 +79,7 @@ afterAll(async () => {
 });
 
 suite('matrice sur PostgreSQL — héritage, surcharge, réinitialisation (§13)', () => {
-  it('chargement : chaque profil interne reçoit un registre COMPLET des 20 modules', async () => {
+  it('chargement : chaque profil interne reçoit un registre COMPLET des 19 modules', async () => {
     for (const id of [ids.accueil, ids.technique, ids.compta, ids.sante, ids.dg, ids.admin]) {
       const u = await db.utilisateur.findUnique({ where: { id } });
       const effectifs = await niveauxEffectifs(u!.role, id);
@@ -125,10 +125,10 @@ suite('matrice sur PostgreSQL — héritage, surcharge, réinitialisation (§13)
   });
 
   it('refus de l\u2019élévation : les niveaux hors périmètre sont refusés pour chaque profil', () => {
-    // ACCUEIL et SANTE : finance fermée ; SANTE : anomalies hors périmètre.
+    // ACCUEIL et SANTE : finance fermée (source faisant autorité : pare-feu Edge).
     expect(validerSurchargeDemandee('ACCUEIL', 'comptabilite', 'CONSULTATION')).toContain('dépasse le périmètre');
     expect(validerSurchargeDemandee('COMPTABILITE', 'comptabilite', 'MODIFICATION')).toBeNull();
-    expect(validerSurchargeDemandee('SANTE', 'anomalies', 'MODIFICATION')).toContain('dépasse le périmètre');
+    expect(validerSurchargeDemandee('SANTE', 'reporting', 'MODIFICATION')).toContain('dépasse le périmètre');
     expect(validerSurchargeDemandee('TECHNIQUE', 'technique', 'MODIFICATION')).toBeNull();
     expect(validerSurchargeDemandee('DIRECTION_GENERALE', 'permissions', 'ADMINISTRATION')).toContain('dépasse le périmètre');
     expect(validerSurchargeDemandee('ADMINISTRATEUR', 'permissions', 'ADMINISTRATION')).toBeNull();

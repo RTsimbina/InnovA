@@ -1,5 +1,5 @@
 // ─── Audit 16/12/2026 — Détection SQL des anomalies à régulariser ────────────
-// Source unique de la détection : utilisée par POST /api/anomalies/rescan
+// Source unique de la détection : utilisée par les contrôles de cohérence
 // (ADMINISTRATEUR) pour alimenter la table Anomalie, et réexécutable en
 // exploitation. La requête est IDEMPOTENTE côté appelant : l'INSERT utilise
 // ON CONFLICT ("dossierId","type") DO NOTHING — aucune ligne déjà travaillée
