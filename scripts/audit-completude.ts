@@ -48,9 +48,17 @@ const OPERATION_ID = `completude-${new Date().toISOString().replace(/[-:TZ.]/g, 
 const AUTEUR = 'Complétude des dossiers (script contrôlé 16/12/2026)';
 const DOSSIERS_VERROUILLES = new Set(['PAYE', 'REJETE']);
 
-/** Normalisation identique au moteur : accents retirés, espaces réduits. */
+/**
+ * Normalisation identique au moteur : accents retirés, espaces réduits.
+ * Suffixe de saisie : la partie après « — » (tiret cadratin) est un
+ * commentaire de saisie (ex. « RAKOTO Jean — circuit RECU 2026 »), pas une
+ * identité — retirée pour la RECHERCHE uniquement ; la valeur posée reste
+ * l'ID de la fiche trouvée, jamais le nom nettoyé.
+ */
 function normaliser(nom: string, suffixe: string | null | undefined = ''): string {
-  return `${nom} ${suffixe ?? ''}`.replace(/\s+/g, ' ').trim()
+  return `${nom} ${suffixe ?? ''}`
+    .split('—')[0]
+    .replace(/\s+/g, ' ').trim()
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 
@@ -120,7 +128,7 @@ async function main() {
       const cle = normaliser(d.beneficiaire);
       const matches = parNomAssure.get(cle) ?? [];
       if (matches.length === 1 && !verrouille) {
-        maj.push({ champ: 'assureId', ancien: null, nouveau: matches[0].id, preuve: `Référentiel assurés — correspondance exacte unique : ${matches[0].nom}${matches[0].prenom ? ' ' + matches[0].prenom : ''}` });
+        maj.push({ champ: 'assureId', ancien: null, nouveau: matches[0].id, preuve: `Référentiel assurés — correspondance exacte unique après retrait du suffixe de saisie « — … » : ${matches[0].nom}${matches[0].prenom ? ' ' + matches[0].prenom : ''}` });
         candidatsAssure.push({ dossierId: d.id, numeroDossier: d.numeroDossier, beneficiaire: d.beneficiaire, assureId: matches[0].id, assure: `${matches[0].nom} ${matches[0].prenom ?? ''}`.trim() });
       } else if (matches.length === 0) {
         humain.push({ dossierId: d.id, numeroDossier: d.numeroDossier, champ: 'assure', raison: `Bénéficiaire « ${d.beneficiaire} » absent du référentiel assurés — identité réelle à vérifier hors base` });
