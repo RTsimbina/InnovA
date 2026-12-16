@@ -9,6 +9,19 @@
 
 import { TYPE_PAR_CODE } from '../src/lib/anomalies-referentiels';
 
+export const AUTEUR = 'Alignement des données (script contrôlé 16/12/2026)';
+/** Dossiers clôturés : jamais de correction de champ (même règle que les
+ * gardes de régularisation — un dossier PAYÉ ou REJETÉ est historisé clos). */
+export const DOSSIERS_VERROUILLES = new Set(['PAYE', 'REJETE']);
+/** Types disposant d'un mécanisme de PREUVE interne (les autres sont signalés
+ * pour intervention humaine — jamais corrigés automatiquement). */
+export const TYPES_CORRIGEABLES = new Set([
+  'EN_PAIEMENT_SANS_RAPPROCHEMENT',
+  'SOURCE_ISA_SANS_MONTANT',
+  'SOURCE_SAGE_SANS_MONTANT',
+  'GEST_TECHNIQUE_NON_IDENTIFIE',
+]);
+
 // ─── Planification (fonctions PURES — testées par corriger-donnees.test.ts) ──
 
 export interface LignePreuve {

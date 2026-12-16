@@ -49,18 +49,6 @@ if (!['plan', 'apply'].includes(mode)) {
 }
 
 const OPERATION_ID = `alignement-${new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14)}`;
-const AUTEUR = 'Alignement des données (script contrôlé 16/12/2026)';
-/** Dossiers clôturés : jamais de correction de champ (même règle que les
- * gardes de régularisation — un dossier PAYÉ ou REJETÉ est historisé clos). */
-const DOSSIERS_VERROUILLES = new Set(['PAYE', 'REJETE']);
-/** Types disposant d'un mécanisme de PREUVE interne (les autres sont signalés
- * pour intervention humaine — jamais corrigés automatiquement). */
-const TYPES_CORRIGEABLES = new Set([
-  'EN_PAIEMENT_SANS_RAPPROCHEMENT',
-  'SOURCE_ISA_SANS_MONTANT',
-  'SOURCE_SAGE_SANS_MONTANT',
-  'GEST_TECHNIQUE_NON_IDENTIFIE',
-]);
 
 // ─── Exécution ───────────────────────────────────────────────────────────────
 
