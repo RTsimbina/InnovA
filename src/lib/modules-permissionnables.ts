@@ -57,6 +57,7 @@ export interface ModulePermissionnable {
 export const MODULES_PERMISSIONNABLES: ModulePermissionnable[] = [
   { key: 'direction', label: 'Direction Générale', section: 'PILOTAGE' },
   { key: 'dossiers', label: 'Table des Dossiers', section: 'PILOTAGE' },
+  { key: 'anomalies', label: 'Suivi des anomalies', section: 'PILOTAGE' },
   { key: 'import', label: 'Accueil', section: 'TRAITEMENT' },
   { key: 'technique', label: 'Service Technique', section: 'TRAITEMENT' },
   { key: 'comptabilite', label: 'Comptabilité', section: 'TRAITEMENT' },
@@ -107,6 +108,7 @@ const MOD: NiveauPermission = 'MODIFICATION';
 /** Ligne complète d'un rôle de direction (DG = Responsable de service). */
 const LIGNE_DIRECTION: Record<string, NiveauPermission> = {
   direction: C, dossiers: MOD, import: MOD, technique: MOD,
+  anomalies: MOD, // suivi des anomalies à régulariser (audit 16/12/2026 §10)
   comptabilite: MOD, reporting: C, assures: MOD, prestataires: MOD,
   societes: MOD, sante: MOD,
   utilisateurs: MOD, // baseline Edge complète — écritures par défaut (matrice)
@@ -123,6 +125,7 @@ export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>>
   RESPONSABLE_SERVICE: { ...LIGNE_DIRECTION },
   ACCUEIL: {
     import: MOD, dossiers: MOD, societes: MOD, sante: MOD,
+    anomalies: MOD, // suivi des anomalies (audit 16/12/2026)
     direction: C, technique: C, assures: C, prestataires: C,
     ia: C, chat: C,
     aide: MOD, // extension par surcharge documentée (guides éditables — modèle GuideAide)
@@ -133,6 +136,7 @@ export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>>
   },
   TECHNIQUE: {
     technique: MOD, dossiers: MOD, assures: MOD, prestataires: MOD,
+    anomalies: MOD, // suivi des anomalies (audit 16/12/2026)
     societes: MOD, sante: MOD,
     direction: C, comptabilite: C, import: C,
     ia: C, chat: C,
@@ -144,6 +148,7 @@ export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>>
   },
   COMPTABILITE: {
     comptabilite: MOD, reporting: MOD, dossiers: MOD, societes: MOD,
+    anomalies: MOD, // suivi des anomalies (audit 16/12/2026)
     direction: C, technique: C, import: C, assures: C, prestataires: C, sante: C,
     ia: C, chat: C,
     aide: MOD, // extension par surcharge documentée (guides éditables — modèle GuideAide)
@@ -153,6 +158,7 @@ export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>>
   },
   SANTE: {
     sante: MOD, dossiers: MOD,
+    anomalies: 'AUCUN', // hors périmètre de régularisation (audit 16/12/2026)
     assures: C, prestataires: C, societes: C, technique: C, import: C,
     ia: C, chat: C,
     aide: MOD, // extension par surcharge documentée (guides éditables — modèle GuideAide)

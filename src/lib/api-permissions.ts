@@ -71,6 +71,15 @@ export const API_PERMISSIONS: Record<
   '/api/portail-prestataire': {
     roles: ['PRESTATAIRE', 'ADMINISTRATEUR'],
   },
+  // ─── Audit 16/12/2026 §10 — suivi des anomalies à régulariser ─────────────
+  // Rôles internes concernés uniquement (SANTE et rôles externes : hors
+  // périmètre — la matrice de vue « anomalies » est AUCUN pour SANTE). Le
+  // raffinement fin (service responsable de chaque anomalie, décision de
+  // direction, verrou des dossiers clôturés) est appliqué CÔTÉ ROUTE.
+  '/api/anomalies': {
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
+    only: ['GET', 'POST', 'PATCH'],
+  },
   '/api/dossiers': {
     // Matrice 14/12/2026 : DG et RS sur le module « dossiers » en
     // MODIFICATION — readOnly DG retiré, écritures ouvertes (POST/PUT/PATCH).

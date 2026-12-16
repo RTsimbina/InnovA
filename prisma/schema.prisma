@@ -337,6 +337,9 @@ model Dossier {
   dicDemandes               DicDemande[]
   rapprochements            RapprochementLigne[]
   notifications             Notification[] @relation("NotificationDossier")
+  // Audit 16/12/2026 — anomalies de régularisation attachées au dossier
+  // (une par contrôle, unicité dossier+type, journal append-only associé).
+  anomalies                 Anomalie[] @relation("AnomaliesDossier")
 }
 
 // ─── Circuit cible §2 — DIC (Demande d'informations complémentaires) ─────────
@@ -1026,4 +1029,85 @@ model Notification {
   @@index([destinataireId, lue])
   @@index([destinataireId, createdAt])
   @@index([dossierId])
+}
+
+// ─── Audit 16/12/2026 — Plan de correction des 837 anomalies ─────────────────
+// Une ligne par anomalie détectée sur un dossier (détection idempotente :
+// unicité (dossierId, type) — un rescan ne recrée jamais de doublon et ne
+// réinitialise jamais un état déjà travaillé). L'anomalie vit INDÉPENDAMMENT
+// du statut du dossier : régulariser ne modifie jamais le statut, les
+// montants, ni les décisions — seuls les champs ciblés par le service
+// responsable peuvent être corrigés, avec traçabilité complète.
+model Anomalie {
+  id                String   @id @default(cuid())
+  dossierId         String
+  dossier           Dossier  @relation("AnomaliesDossier", fields: [dossierId], references: [id], onDelete: Cascade)
+  /// Code du contrôle — src/lib/anomalies-referentiels.ts TYPES_ANOMALIE
+  type              String
+  /// ACCUEIL | TECHNIQUE | COMPTABILITE | DIRECTION | AUDIT — service qui
+  /// porte la régularisation (espace de suivi filtré par ce service)
+  serviceResponsable String
+  /// HAUTE | MOYENNE | BASSE — priorité issue de l'audit du 16/12/2026
+  priorite          String
+  /// Constat figé à la détection (l'UI affiche les valeurs réelles du dossier)
+  detail            String
+  /// A_TRAITER | EN_COURS_VERIFICATION | INFORMATION_A_COMPLETER |
+  /// EN_ATTENTE_DECISION | REGULARISE | NON_REGULARISABLE | A_VALIDER
+  /// (src/lib/anomalies-referentiels.ts ETATS_ANOMALIE — transitions
+  /// contrôlées par matrice, journalisées dans AnomalieEvenement)
+  etat              String   @default("A_TRAITER")
+  detecteLe         DateTime @default(now())
+  prisEnChargeLe    DateTime?
+  prisEnChargeParId String?
+  prisEnChargeParNom String?
+  /// Correction effectuée (description figée au moment de la pose)
+  correction        String?
+  /// Référence du justificatif (nom de fichier déposé, document source…)
+  justificatif      String?
+  commentaire       String?
+  /// Décision de la direction sur les anomalies EN_PAIEMENT (arbitrage du
+  /// 16/12/2026) : CONFIRMATION_RAPPROCHEMENT | ECART_CONSTATE |
+  /// DEROGATION_AUTORISEE — posée par DIRECTION_GENERALE/ADMINISTRATEUR,
+  /// jamais automatiquement
+  decisionDirection String?
+  derogationParId   String?
+  derogationParNom  String?
+  derogationLe      DateTime?
+  /// Justification obligatoire de la dérogation (≥ 20 caractères, arbitrage)
+  derogationJustification String?
+  clotureLe         DateTime?
+  clotureParId      String?
+  clotureParNom     String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  evenements        AnomalieEvenement[]
+
+  @@unique([dossierId, type])
+  @@index([serviceResponsable, etat])
+  @@index([etat])
+  @@index([dossierId])
+}
+
+// ─── Journal de régularisation — APPEND-ONLY ─────────────────────────────────
+// Chaque action sur une anomalie (détection, prise en charge, correction,
+// décision de direction, validation, clôture, commentaire) ajoute une ligne.
+// La modification/suppression d'un événement existant est interdite en base
+// (trigger protection_anomalie_evenement, cf. migration).
+model AnomalieEvenement {
+  id              String   @id @default(cuid())
+  anomalieId      String
+  anomalie        Anomalie @relation(fields: [anomalieId], references: [id], onDelete: Cascade)
+  /// DETECTION | PRISE_EN_CHARGE | CORRECTION | DECISION | VALIDATION |
+  /// CLOTURE | COMMENTAIRE | RETOUR_VERIFICATION
+  action          String
+  ancienEtat      String?
+  nouvelEtat      String?
+  /// Correction / décision / commentaire de l'action
+  detail          String?
+  utilisateurId   String?
+  utilisateurNom  String?
+  roleUtilisateur String?
+  date            DateTime @default(now())
+
+  @@index([anomalieId, date])
 }

@@ -7,7 +7,7 @@ import {
   LayoutDashboard, Inbox, Wrench, Calculator, Brain, MessageCircle,
   FileText, Menu, X, Globe, Upload, FileBarChart, Plus,
   Heart, Stethoscope, Building2, Zap, HeartPulse, Shield, Users,
-  TrendingUp, Gauge, LifeBuoy, ShieldCheck,
+  TrendingUp, Gauge, LifeBuoy, ShieldCheck, ClipboardList,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -45,8 +45,9 @@ import KpiCollaborateursView from '@/components/innova/kpi-collaborateurs/kpi-co
 import MaPerformanceView from '@/components/innova/kpi-collaborateurs/ma-performance-view';
 import AideView from '@/components/innova/aide-view';
 import PermissionsView from '@/components/innova/permissions/permissions-view';
+import AnomaliesView from '@/components/innova/anomalies/anomalies-view';
 
-type View = 'direction' | 'dossiers' | 'technique' | 'comptabilite' | 'import' | 'reporting' | 'ia' | 'chat' | 'portail' | 'assures' | 'prestataires' | 'societes' | 'utilisateurs' | 'permissions' | 'profil' | 'configuration' | 'sante' | 'journal' | 'kpi-collaborateurs' | 'ma-performance' | 'aide';
+type View = 'direction' | 'dossiers' | 'technique' | 'comptabilite' | 'import' | 'reporting' | 'ia' | 'chat' | 'portail' | 'assures' | 'prestataires' | 'societes' | 'utilisateurs' | 'permissions' | 'profil' | 'configuration' | 'sante' | 'journal' | 'kpi-collaborateurs' | 'ma-performance' | 'aide' | 'anomalies';
 
 interface Kpis {
   direction: { totalRecus: number; totalTraites: number; totalPayes: number; totalRejetes: number; delaiMoyenGlobal: number; montantTotalReclame: number; montantTotalPaye: number; tauxRejet: number };
@@ -69,6 +70,10 @@ const allNavItems: { key: View; label: string; icon: typeof LayoutDashboard; bad
   { key: 'dossiers', label: 'Table des Dossiers', icon: FileText, section: 'PILOTAGE', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE'] },
   // Vue Kanban SUPPRIMÉE (circuit cible) — la vue Liste + le détail dossier
   // sont les seules voies de consultation et de changement de statut.
+  // ─── Audit 16/12/2026 §10 — suivi des anomalies à régulariser ──────────────
+  // Chaque service ne voit que les anomalies relevant de sa responsabilité
+  // (filtrage serveur par rôle) ; la Direction arbitre les EN_PAIEMENT.
+  { key: 'anomalies', label: 'Suivi des anomalies', icon: ClipboardList, section: 'PILOTAGE', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'] },
   { key: 'technique', label: 'Service Technique', icon: Wrench, section: 'TRAITEMENT', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'] },
   { key: 'comptabilite', label: 'Outils Comptabilité', icon: Calculator, section: 'TRAITEMENT', roles: ['ADMINISTRATEUR', 'COMPTABILITE'] },
   { key: 'reporting', label: 'Reporting', icon: FileBarChart, section: 'FINANCE', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE'] },
@@ -425,6 +430,7 @@ function ContenuSante() {
         <main className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
           {isViewAllowed && view === 'direction' && <DirectionView kpis={kpis} loading={loadingKpis} erreur={erreurKpis} onReessayer={fetchKpis} />}
           {isViewAllowed && view === 'dossiers' && <DossiersView />}
+          {isViewAllowed && view === 'anomalies' && <AnomaliesView />}
           {isViewAllowed && view === 'technique' && <TechniqueView />}
           {isViewAllowed && view === 'comptabilite' && <ComptabiliteView />}
           {isViewAllowed && view === 'import' && <ImportView />}
