@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { checkAuth } from "@/lib/authorize";
 import { parseJsonBody } from "@/lib/validation/parse";
+import { perimetreDepuisHeaders, refuserHorsPerimetre } from "@/lib/data-isolation";
 import { APPEL_FONDS_STATUT_VALEURS, transitionAppelFondsAutorisee } from '@/lib/statuts';
 import { logAuditOperation, getUserInfoFromRequest } from '@/lib/audit-log';
 import { appelFondsUpdateSchema } from "@/lib/validation";
@@ -12,6 +13,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   // Erreurs sentinelles (levées dans la transaction, converties en réponses)
   class AppelIntrouvable extends Error {}
   class TransitionInterdite extends Error {}
+  class HorsPerimetre extends Error {}
   class DepassementBudget extends Error {
     constructor(public details: Record<string, unknown>) { super('Dépassement du budget annuel'); }
   }
@@ -19,6 +21,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   try {
     const authError = await checkAuth(request);
     if (authError) return authError;
+
+    // ─── Isolation des données (RLS applicatif) : fail-closed hors périmètre ─
+    const perimetre = perimetreDepuisHeaders(request.headers);
+    const isolationError = refuserHorsPerimetre(perimetre);
+    if (isolationError) return isolationError;
+
     const { id } = await params;
 
     // ─── Validation Zod centralisée (statut enum, montant ≥ 0, dates) ──────
@@ -46,6 +54,11 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         include: { contrat: true },
       });
       if (!existing) throw new AppelIntrouvable();
+      // Rôle externe restreint : l'appel doit appartenir à SA société
+      // (la relation contrat porte societeId — contrôlé côté serveur).
+      if (perimetre.restricted && existing.contrat?.societeId !== perimetre.societeId) {
+        throw new HorsPerimetre();
+      }
       existingAvant = existing as unknown as Record<string, unknown>;
 
       const updateData: Record<string, unknown> = {};
@@ -158,6 +171,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     }
     if (error instanceof AppelIntrouvable) {
       return NextResponse.json({ erreur: "Appel de fonds introuvable" }, { status: 404 });
+    }
+    if (error instanceof HorsPerimetre) {
+      return NextResponse.json(
+        { erreur: "Cet appel de fonds appartient à une autre société — vous ne pouvez pas le modifier." },
+        { status: 403 }
+      );
     }
     console.error("Error updating appel de fonds:", error);
     return NextResponse.json({ erreur: "Erreur lors de la mise à jour" }, { status: 500 });

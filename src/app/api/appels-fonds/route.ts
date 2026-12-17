@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { checkAuth } from "@/lib/authorize";
 import { logAuditOperation, getUserInfoFromRequest } from '@/lib/audit-log';
 import { parseJsonBody } from "@/lib/validation/parse";
+import { perimetreDepuisHeaders, refuserHorsPerimetre } from "@/lib/data-isolation";
 import { appelFondsCreateSchema } from "@/lib/validation";
 import { plageDepuisParams, filtreDateChamp } from "@/lib/periodes";
 import { versDecimal, superieurA, formaterAr } from "@/lib/money";
@@ -13,6 +14,15 @@ export async function GET(request: NextRequest) {
   try {
     const authError = await checkAuth(request);
     if (authError) return authError;
+
+    // ─── Isolation des données (RLS applicatif, voir data-isolation.ts) ────
+    // Rôles externes : uniquement les appels de fonds de LEUR société.
+    // AppelDeFonds ne porte pas societeId : le filtre passe par la relation
+    // contrat (même pattern que les autres routes à périmètre).
+    const perimetre = perimetreDepuisHeaders(request.headers);
+    const isolationError = refuserHorsPerimetre(perimetre);
+    if (isolationError) return isolationError;
+
     const { searchParams } = new URL(request.url);
     const contratId = searchParams.get("contratId") || undefined;
     const statut = searchParams.get("statut") || undefined;
@@ -20,6 +30,9 @@ export async function GET(request: NextRequest) {
     const where: Record<string, unknown> = {};
     if (contratId) where.contratId = contratId;
     if (statut) where.statut = statut;
+    if (perimetre.restricted && perimetre.societeId) {
+      where.contrat = { societeId: perimetre.societeId };
+    }
 
     // Filtre de période réutilisable (date de référence : AppelDeFonds.dateAppel)
     Object.assign(where, filtreDateChamp("dateAppel", plageDepuisParams(searchParams)));
@@ -55,6 +68,12 @@ export async function POST(request: NextRequest) {
   try {
     const authError = await checkAuth(request);
     if (authError) return authError;
+
+    // ─── Isolation des données : refus fail-closed des périmètres invalides ─
+    // (rôle externe sans société, PRESTATAIRE, rôle inconnu — même garde que
+    // le GET ; le contrat visé reste contrôlé transactionnellement ci-dessous)
+    const isolationError = refuserHorsPerimetre(perimetreDepuisHeaders(request.headers));
+    if (isolationError) return isolationError;
 
     // ─── Validation Zod centralisée ────────────────────────────────────────
     // FIX audit majeur : le montant n'était jamais contrôlé — un montant

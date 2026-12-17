@@ -42,7 +42,10 @@ import { POST } from './route';
 function requetePost(body: unknown): NextRequest {
   return new Request('http://localhost/api/appels-fonds', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    // Le middleware injecte x-user-role depuis le JWT — rôle interne simulé
+    // (la garde fail-closed refuse les requêtes sans rôle depuis l'audit
+    // reporting 2026-12).
+    headers: { 'Content-Type': 'application/json', 'x-user-role': 'ADMINISTRATEUR' },
     body: JSON.stringify(body),
   }) as unknown as NextRequest;
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { Building2, DollarSign, Clock, CheckCircle2, Plus, FileBarChart, TrendingUp, Loader2 } from 'lucide-react';
+import { Building2, DollarSign, Clock, CheckCircle2, Plus, FileBarChart, TrendingUp, Loader2, RefreshCw, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -62,6 +62,8 @@ const CHOIX_MODE_CALCUL = [
   { couple: 'FORMULE_SPECIFIQUE/MENSUELLE', label: 'Formule spécifique (% masse salariale ÷ 3)' },
 ];
 
+const MOIS_NOMS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
+
 export default function ReportingView() {
   const { queryString: qsPeriode, selection: selectionPeriode } = usePeriode();
   // L'onglet actif vit dans l'URL (contrats / appels de fonds / rapport) :
@@ -75,8 +77,11 @@ export default function ReportingView() {
     setGeneratingRapport(true);
     try {
       // Année dérivée du filtre de période partagé (fini l'année codée en dur)
+      // + filtre entreprise éventuel — l'API honore maintenant ces paramètres
+      // (audit 2026-12 : avant, le PDF décrivait toujours le mois courant).
       const anneeRapport = selectionPeriode.annee;
-      const res = await fetch(`/api/reporting/rapport?mois=${rapportMois}&annee=${anneeRapport}`);
+      const societe = rapportSocieteId ? `&societeId=${encodeURIComponent(rapportSocieteId)}` : '';
+      const res = await fetch(`/api/reporting/rapport?mois=${rapportMois}&annee=${anneeRapport}${societe}`, { cache: 'no-store' });
       if (!res.ok) {
         toast.error('Erreur lors de la génération du rapport');
         return;
@@ -102,6 +107,16 @@ export default function ReportingView() {
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
 
+  // ─── Fraîcheur des données (audit reporting 2026-12) ──────────────────────
+  // Horodatage de la dernière actualisation RÉUSSIE + signal d'échec : les
+  // montants affichés ne sont jamais obsolètes sans avertissement (recharge
+  // sans cache HTTP, bouton Actualiser, auto-refresh périodique tant que la
+  // vue reste ouverte, rechargement au retour sur l'onglet).
+  const [derniereActualisation, setDerniereActualisation] = useState<Date | null>(null);
+  const [erreurChargement, setErreurChargement] = useState(false);
+  // Filtre entreprise du rapport mensuel (appliqué par l'API, plus décoratif).
+  const [rapportSocieteId, setRapportSocieteId] = useState('');
+
   // Formulaire appel de fonds
   const [formContratId, setFormContratId] = useState('');
   const [formMontant, setFormMontant] = useState('');
@@ -125,17 +140,45 @@ export default function ReportingView() {
       // Filtre de période partagé :
       //  - contrats  → date de référence : date de début du contrat
       //  - appels    → date de référence : date d'appel
+      // cache: 'no-store' : jamais une réponse HTTP mémorisée — montants,
+      // soldes et taux toujours recalculés depuis la base.
       const suffixe = qsPeriode ? `?${qsPeriode}` : '';
-      const [cRes, aRes] = await Promise.all([fetch(`/api/contrats${suffixe}`), fetch(`/api/appels-fonds${suffixe}`)]);
+      const [cRes, aRes] = await Promise.all([
+        fetch(`/api/contrats${suffixe}`, { cache: 'no-store' }),
+        fetch(`/api/appels-fonds${suffixe}`, { cache: 'no-store' }),
+      ]);
+      if (!cRes.ok || !aRes.ok) throw new Error('réponse API en erreur');
       const cData = await cRes.json();
       const aData = await aRes.json();
       setContrats(Array.isArray(cData) ? cData : []);
       setAppels(Array.isArray(aData) ? aData : []);
-    } catch { /* silent */ }
+      setErreurChargement(false);
+      setDerniereActualisation(new Date());
+    } catch {
+      // Échec signalé à l'utilisateur (badge) : les tableaux conservent le
+      // dernier état connu, jamais remplacés silencieusement par du vide.
+      setErreurChargement(true);
+    }
     finally { setLoading(false); }
   }, [qsPeriode]);
 
   useEffect(() => { loadData(); }, [loadData]);
+
+  // Actualisation automatique périodique (60 s) tant que la vue reste
+  // ouverte : un appel de fonds créé, réglé, annulé ou un contrat modifié
+  // ailleurs se répercute sur les indicateurs sans recharger la page.
+  // Jamais en arrière-plan (onglet masqué) ni pendant un chargement en cours.
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') loadData();
+    }, 60_000);
+    const auRetour = () => { if (document.visibilityState === 'visible') loadData(); };
+    document.addEventListener('visibilitychange', auRetour);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', auRetour);
+    };
+  }, [loadData]);
 
   // Société et paramétrage sauvegardé du contrat sélectionné
   const contratSelectionne = contrats.find(c => c.id === formContratId);
@@ -236,6 +279,30 @@ export default function ReportingView() {
 
   return (
     <div className="space-y-6">
+      {/* Barre de fraîcheur : bouton Actualiser + horodatage + signal d'échec */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => loadData()} disabled={loading}>
+            <RefreshCw className={`size-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} />
+            Actualiser
+          </Button>
+          {derniereActualisation && (
+            <span>
+              Dernière actualisation : {derniereActualisation.toLocaleString('fr-FR', {
+                day: '2-digit', month: '2-digit', year: 'numeric',
+                hour: '2-digit', minute: '2-digit', second: '2-digit',
+              })}
+            </span>
+          )}
+        </div>
+        {erreurChargement && (
+          <Badge variant="outline" className="text-xs border-red-200 text-red-700 dark:border-red-800 dark:text-red-300">
+            <AlertTriangle className="size-3 mr-1" />
+            Échec du chargement — affichage du dernier état connu
+          </Badge>
+        )}
+      </div>
+
       {/* Tabs */}
       <div className="flex gap-1 border-b">
         {([['contrats', 'Suivi des Contrats', Building2], ['appels', 'Appels de Fonds', DollarSign], ['rapport', 'Rapport Mensuel', FileBarChart]] as const).map(([key, label, Icon]) => (
@@ -448,15 +515,19 @@ export default function ReportingView() {
                   value={rapportMois}
                   onChange={e => setRapportMois(Number(e.target.value))}
                 >
-                  {['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'].map((m, i) => (
+                  {MOIS_NOMS.map((m, i) => (
                     <option key={m} value={i + 1}>{m}</option>
                   ))}
                 </select>
               </div>
               <div className="space-y-1.5"><Label>Entreprise</Label>
-                <select className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm">
+                <select
+                  className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
+                  value={rapportSocieteId}
+                  onChange={e => setRapportSocieteId(e.target.value)}
+                >
                   <option value="">Toutes les entreprises</option>
-                  {contrats.map(c => <option key={c.id} value={c.id}>{c.societe.nom}</option>)}
+                  {contrats.map(c => <option key={c.id} value={c.societe.id}>{c.societe.nom}</option>)}
                 </select>
               </div>
             </div>
@@ -469,11 +540,17 @@ export default function ReportingView() {
                 <li>Montant des fonds disponibles</li>
               </ul>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap items-center gap-3">
               <Button className="bg-brand-600 hover:bg-brand-700" onClick={handleGenererRapport} disabled={generatingRapport}>
                 {generatingRapport ? <Loader2 className="size-4 mr-1 animate-spin" /> : <TrendingUp className="size-4 mr-1" />}
                 Télécharger le rapport PDF
               </Button>
+              <p className="text-xs text-muted-foreground">
+                Période du rapport : <span className="font-medium">{MOIS_NOMS[rapportMois - 1]} {selectionPeriode.annee}</span>
+                {rapportSocieteId && contrats.find(c => c.societe.id === rapportSocieteId) && (
+                  <> — entreprise : <span className="font-medium">{contrats.find(c => c.societe.id === rapportSocieteId)?.societe.nom}</span></>
+                )}
+              </p>
             </div>
           </Card>
         </div>

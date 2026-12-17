@@ -43,7 +43,8 @@ import { PATCH } from './route';
 function requetePatch(body: unknown): NextRequest {
   return new Request('http://localhost/api/appels-fonds/appel-1', {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    // x-user-role injecté par le middleware (garde fail-closed, audit 2026-12)
+    headers: { 'Content-Type': 'application/json', 'x-user-role': 'ADMINISTRATEUR' },
     body: JSON.stringify(body),
   }) as unknown as NextRequest;
 }
