@@ -150,11 +150,12 @@ export const API_PERMISSIONS: Record<
   // Le PARAMÉTRAGE (objectifs, seuils) reste réservé à ADMINISTRATEUR :
   // aucune entrée DIRECTION_GENERALE / RESPONSABLE_SERVICE ici.
   '/api/kpi/performance': {
-    // Matrice 14/12/2026 (module « kpi-collaborateurs » = MODIFICATION pour
-    // tous les rôles internes) : consultation GLOBALE (ADMIN + DG), SERVICE
-    // (RESPONSABLE_SERVICE — portée forcée, et rôles de service bornés à
-    // LEUR service par resoudrePerimetreKpi). Le PARAMÉTRAGE (objectifs,
-    // seuils) reste réservé à ADMINISTRATEUR.
+    // Audit permissions 18/12/2026 (I-3) : consultation GLOBALE (ADMIN + DG),
+    // SERVICE (RESPONSABLE_SERVICE — portée forcée, rôles de service bornés
+    // à LEUR service par resoudrePerimetreKpi). Le module « kpi-collaborateurs »
+    // est en CONSULTATION pour tous les rôles non-administrateurs (plafond
+    // aligné) : le PARAMÉTRAGE (objectifs, seuils) reste réservé à
+    // ADMINISTRATEUR — aucune écriture n'existe pour les autres rôles.
     roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
     only: ['GET'],
   },
@@ -471,7 +472,12 @@ export const API_PERMISSIONS: Record<
     roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'], // GET = statut SPF / DKIM / DMARC du domaine
   },
   '/api/alertes': {
-    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],
+    // Audit permissions 18/12/2026 (incohérence I-4) : SANTE ajouté — les
+    // alertes IA sont chargées par le DÉTAIL de dossier (use-dossier-alertes-
+    // ia) pour tous les rôles ouvrant un dossier ; SANTE (module « dossiers »
+    // = MODIFICATION, matrice 14/12) recevait un 403 silencieux à l'ouverture
+    // d'un dossier. Lecture seule dans la route.
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE'],
   },
   '/api/entreprise-contacts': {
     roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'],

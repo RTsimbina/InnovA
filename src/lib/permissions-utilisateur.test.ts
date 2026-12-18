@@ -297,7 +297,11 @@ describe('Edge DIRECTION_GENERALE — modules M ouverts, modules C/CAUCUN fermé
     // Module « chat » = CONSULTATION pour le Responsable de service :
     expect(matchPermission('/api/assistant', 'POST', 'RESPONSABLE_SERVICE').allowed).toBe(true);
     expect(matchPermission('/api/ia', 'GET', 'RESPONSABLE_SERVICE').allowed).toBe(true);
-    // kpi-collaborateurs = MODIFICATION pour tous les rôles internes :
+    // Audit permissions 18/12/2026 (I-4) : SANTE charge les alertes IA du
+    // détail de dossier — le Edge ne doit plus le refuser :
+    expect(matchPermission('/api/alertes', 'GET', 'SANTE').allowed).toBe(true);
+    // kpi-collaborateurs = CONSULTATION pour les rôles internes non-admins
+    // (I-3 : le paramétrage objectifs/seuils exige ADMINISTRATION) :
     expect(matchPermission('/api/kpi/performance', 'GET', 'ACCUEIL').allowed).toBe(true);
     expect(matchPermission('/api/kpi/performance', 'GET', 'TECHNIQUE').allowed).toBe(true);
     expect(matchPermission('/api/kpi/performance', 'GET', 'COMPTABILITE').allowed).toBe(true);
@@ -305,6 +309,10 @@ describe('Edge DIRECTION_GENERALE — modules M ouverts, modules C/CAUCUN fermé
     // Paramétrage KPI toujours réservé à l'ADMINISTRATEUR :
     expect(matchPermission('/api/kpi/objectifs', 'POST', 'ACCUEIL').allowed).toBe(false);
     expect(matchPermission('/api/kpi/objectifs', 'POST', 'DIRECTION_GENERALE').allowed).toBe(false);
+    // Audit permissions 18/12/2026 (I-1) : /api/reporting est sous matrice
+    // individuelle — le Edge admet COMPTABILITE (écritures) et DG/RS (readOnly) :
+    expect(matchPermission('/api/reporting/rapport', 'GET', 'COMPTABILITE').allowed).toBe(true);
+    expect(matchPermission('/api/reporting/rapport', 'GET', 'ACCUEIL').allowed).toBe(false);
   });
 });
 
@@ -347,10 +355,12 @@ describe('matrice complète — 7 rôles × 19 modules', () => {
   });
 
   it('DG : gestion des flux en MODIFICATION, vision en CONSULTATION', () => {
-    for (const vue of ['dossiers', 'import', 'technique', 'comptabilite', 'assures', 'prestataires', 'societes', 'sante', 'utilisateurs', 'configuration', 'journal', 'kpi-collaborateurs', 'aide']) {
+    for (const vue of ['dossiers', 'import', 'technique', 'comptabilite', 'assures', 'prestataires', 'societes', 'sante', 'utilisateurs', 'configuration', 'aide']) {
       expect(niveauDefautRole('DIRECTION_GENERALE', vue)).toBe('MODIFICATION');
     }
-    for (const vue of ['direction', 'reporting', 'ia', 'chat']) {
+    // 18/12/2026 (I-2/I-3) : journal + kpi-collaborateurs en CONSULTATION —
+    // leurs écritures (purge, objectifs/seuils) exigent ADMINISTRATION.
+    for (const vue of ['direction', 'reporting', 'ia', 'chat', 'journal', 'kpi-collaborateurs']) {
       expect(niveauDefautRole('DIRECTION_GENERALE', vue)).toBe('CONSULTATION');
     }
     for (const vue of ['permissions', 'portail']) {
@@ -359,10 +369,10 @@ describe('matrice complète — 7 rôles × 19 modules', () => {
   });
 
   it('ACCUEIL : réception en MODIFICATION, circuit en CONSULTATION, finance fermée', () => {
-    for (const vue of ['dossiers', 'import', 'societes', 'sante', 'kpi-collaborateurs']) {
+    for (const vue of ['dossiers', 'import', 'societes', 'sante']) {
       expect(niveauDefautRole('ACCUEIL', vue)).toBe('MODIFICATION');
     }
-    for (const vue of ['direction', 'technique', 'assures', 'prestataires', 'ia', 'chat', 'aide']) {
+    for (const vue of ['direction', 'technique', 'assures', 'prestataires', 'ia', 'chat', 'aide', 'kpi-collaborateurs']) {
       expect(niveauDefautRole('ACCUEIL', vue)).toBe('CONSULTATION');
     }
     for (const vue of ['comptabilite', 'reporting', 'utilisateurs', 'permissions', 'configuration', 'journal', 'portail']) {
@@ -371,10 +381,10 @@ describe('matrice complète — 7 rôles × 19 modules', () => {
   });
 
   it('TECHNIQUE : analyse en MODIFICATION, import/comptabilite en CONSULTATION', () => {
-    for (const vue of ['dossiers', 'technique', 'assures', 'prestataires', 'societes', 'sante', 'kpi-collaborateurs']) {
+    for (const vue of ['dossiers', 'technique', 'assures', 'prestataires', 'societes', 'sante']) {
       expect(niveauDefautRole('TECHNIQUE', vue)).toBe('MODIFICATION');
     }
-    for (const vue of ['direction', 'import', 'comptabilite', 'ia', 'chat', 'aide']) {
+    for (const vue of ['direction', 'import', 'comptabilite', 'ia', 'chat', 'aide', 'kpi-collaborateurs']) {
       expect(niveauDefautRole('TECHNIQUE', vue)).toBe('CONSULTATION');
     }
     for (const vue of ['reporting', 'utilisateurs', 'permissions', 'configuration', 'journal', 'portail']) {
@@ -383,10 +393,10 @@ describe('matrice complète — 7 rôles × 19 modules', () => {
   });
 
   it('COMPTABILITE : finance en MODIFICATION, circuit en CONSULTATION', () => {
-    for (const vue of ['dossiers', 'comptabilite', 'reporting', 'societes', 'kpi-collaborateurs']) {
+    for (const vue of ['dossiers', 'comptabilite', 'reporting', 'societes']) {
       expect(niveauDefautRole('COMPTABILITE', vue)).toBe('MODIFICATION');
     }
-    for (const vue of ['direction', 'import', 'technique', 'assures', 'prestataires', 'sante', 'ia', 'chat', 'aide']) {
+    for (const vue of ['direction', 'import', 'technique', 'assures', 'prestataires', 'sante', 'ia', 'chat', 'aide', 'kpi-collaborateurs']) {
       expect(niveauDefautRole('COMPTABILITE', vue)).toBe('CONSULTATION');
     }
     for (const vue of ['utilisateurs', 'permissions', 'configuration', 'journal', 'portail']) {
@@ -397,7 +407,7 @@ describe('matrice complète — 7 rôles × 19 modules', () => {
   it('SANTE : analyse médicale en MODIFICATION, JAMAIS la finance', () => {
     expect(niveauDefautRole('SANTE', 'sante')).toBe('MODIFICATION');
     expect(niveauDefautRole('SANTE', 'dossiers')).toBe('MODIFICATION');
-    expect(niveauDefautRole('SANTE', 'kpi-collaborateurs')).toBe('MODIFICATION');
+    expect(niveauDefautRole('SANTE', 'kpi-collaborateurs')).toBe('CONSULTATION');
     for (const vue of ['direction', 'import', 'technique', 'assures', 'prestataires', 'societes', 'ia', 'chat', 'aide']) {
       expect(niveauDefautRole('SANTE', vue)).toBe('CONSULTATION');
     }
@@ -411,7 +421,7 @@ describe('matrice complète — 7 rôles × 19 modules', () => {
     // Le scopage serveur (KPI à son service, dispatching TECHNIQUE,
     // réponse DIC gardée par la route) borne les ACTIONS — la matrice ne
     // définit que le niveau hérité.
-    expect(niveauDefautRole('RESPONSABLE_SERVICE', 'kpi-collaborateurs')).toBe('MODIFICATION');
+    expect(niveauDefautRole('RESPONSABLE_SERVICE', 'kpi-collaborateurs')).toBe('CONSULTATION');
     expect(niveauDefautRole('RESPONSABLE_SERVICE', 'aide')).toBe('MODIFICATION');
     expect(niveauDefautRole('RESPONSABLE_SERVICE', 'dossiers')).toBe('MODIFICATION');
   });
@@ -448,8 +458,11 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     technique: 'MODIFICATION', comptabilite: 'MODIFICATION', reporting: 'CONSULTATION',
     assures: 'MODIFICATION', prestataires: 'MODIFICATION', societes: 'MODIFICATION',
     sante: 'MODIFICATION', utilisateurs: 'MODIFICATION', permissions: 'AUCUN',
-    configuration: 'MODIFICATION', journal: 'MODIFICATION',
-    'kpi-collaborateurs': 'MODIFICATION', ia: 'CONSULTATION', chat: 'CONSULTATION',
+    configuration: 'MODIFICATION',
+    // 18/12/2026 (audit permissions, I-2/I-3) : journal et kpi-collaborateurs
+    // en CONSULTATION — leurs seules écritures exigent ADMINISTRATION.
+    journal: 'CONSULTATION',
+    'kpi-collaborateurs': 'CONSULTATION', ia: 'CONSULTATION', chat: 'CONSULTATION',
     portail: 'AUCUN', aide: 'MODIFICATION',
   },
   RESPONSABLE_SERVICE: {
@@ -457,8 +470,8 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     technique: 'MODIFICATION', comptabilite: 'MODIFICATION', reporting: 'CONSULTATION',
     assures: 'MODIFICATION', prestataires: 'MODIFICATION', societes: 'MODIFICATION',
     sante: 'MODIFICATION', utilisateurs: 'MODIFICATION', permissions: 'AUCUN',
-    configuration: 'MODIFICATION', journal: 'MODIFICATION',
-    'kpi-collaborateurs': 'MODIFICATION', ia: 'CONSULTATION', chat: 'CONSULTATION',
+    configuration: 'MODIFICATION', journal: 'CONSULTATION',
+    'kpi-collaborateurs': 'CONSULTATION', ia: 'CONSULTATION', chat: 'CONSULTATION',
     portail: 'AUCUN', aide: 'MODIFICATION',
   },
   ACCUEIL: {
@@ -466,7 +479,7 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     technique: 'CONSULTATION', comptabilite: 'AUCUN', reporting: 'AUCUN',
     assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'MODIFICATION',
     sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
-    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'MODIFICATION',
+    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'CONSULTATION',
     ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
   },
   TECHNIQUE: {
@@ -474,7 +487,7 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     technique: 'MODIFICATION', comptabilite: 'CONSULTATION', reporting: 'AUCUN',
     assures: 'MODIFICATION', prestataires: 'MODIFICATION', societes: 'MODIFICATION',
     sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
-    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'MODIFICATION',
+    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'CONSULTATION',
     ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
   },
   COMPTABILITE: {
@@ -482,7 +495,7 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     technique: 'CONSULTATION', comptabilite: 'MODIFICATION', reporting: 'MODIFICATION',
     assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'MODIFICATION',
     sante: 'CONSULTATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
-    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'MODIFICATION',
+    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'CONSULTATION',
     ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
   },
   SANTE: {
@@ -490,12 +503,12 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     technique: 'CONSULTATION', comptabilite: 'AUCUN', reporting: 'AUCUN',
     assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'CONSULTATION',
     sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
-    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'MODIFICATION',
+    configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'CONSULTATION',
     ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
   },
 };
 
-describe('verrou littéral — matrice du 14/12/2026 retirée anomalies (133 cellules)', () => {
+describe('verrou littéral — matrice 14/12/2026 mise à jour audit 18/12/2026 (133 cellules)', () => {
   it('la table littérale couvre exactement les 7 rôles × 19 modules du code', () => {
     expect(Object.keys(MATRICE_14_12_2026).sort()).toEqual([...INTERNES].sort());
     for (const role of Object.keys(MATRICE_14_12_2026)) {

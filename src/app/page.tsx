@@ -71,16 +71,27 @@ const allNavItems: { key: View; label: string; icon: typeof LayoutDashboard; bad
   // sont les seules voies de consultation et de changement de statut.
   { key: 'technique', label: 'Service Technique', icon: Wrench, section: 'TRAITEMENT', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'RESPONSABLE_SERVICE'] },
   { key: 'comptabilite', label: 'Outils Comptabilité', icon: Calculator, section: 'TRAITEMENT', roles: ['ADMINISTRATEUR', 'COMPTABILITE'] },
-  { key: 'reporting', label: 'Reporting', icon: FileBarChart, section: 'FINANCE', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE'] },
+  // Reporting pour le RESPONSABLE_SERVICE (audit permissions 18/12/2026,
+  // incohérence I-5) : la matrice (14/12, périmètre DG = RS) accorde au
+  // responsable la CONSULTATION des rapports — le pare-feu Edge l'admet déjà
+  // (readOnly sur /api/reporting) mais le menu lui était caché (§3 cahier :
+  // « consultation des indicateurs nécessaires »).
+  { key: 'reporting', label: 'Reporting', icon: FileBarChart, section: 'FINANCE', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'COMPTABILITE', 'RESPONSABLE_SERVICE'] },
 
   { key: 'assures', label: 'Assurés', icon: Heart, section: 'GESTION', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'] },
   { key: 'prestataires', label: 'Prestataires', icon: Stethoscope, section: 'GESTION', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'] },
   { key: 'societes', label: 'Sociétés Client', icon: Building2, section: 'GESTION', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'TECHNIQUE', 'SANTE', 'COMPTABILITE'] },
-  { key: 'sante', label: 'Contrôle Santé', icon: HeartPulse, badge: 'Santé', section: 'SANTE', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'SANTE'] },
+  // Contrôle Santé ouvert au RESPONSABLE_SERVICE (I-5) : supervision du
+  // contrôle médical — le Edge admet déjà RS sur /api/controle-medical en
+  // écriture (matrice 14/12 : module « sante » = MODIFICATION).
+  { key: 'sante', label: 'Contrôle Santé', icon: HeartPulse, badge: 'Santé', section: 'SANTE', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'SANTE', 'RESPONSABLE_SERVICE'] },
   { key: 'utilisateurs', label: 'Gestion Utilisateurs', icon: Users, section: 'CONFIGURATION', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE'] },
   { key: 'permissions', label: 'Accès & Permissions', icon: ShieldCheck, section: 'CONFIGURATION', roles: ['ADMINISTRATEUR'] },
   { key: 'configuration', label: 'Configuration Bots', icon: Zap, section: 'CONFIGURATION', roles: ['ADMINISTRATEUR'] },
-  { key: 'journal', label: 'Journal de Bord', icon: Shield, section: 'CONFIGURATION', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE'] },
+  // Journal de Bord pour le RESPONSABLE_SERVICE (I-5) : « consultation des
+  // historiques » (§3 cahier) — le Edge l'admet déjà en lecture readOnly sur
+  // /api/historique-parametres ; la purge reste ADMINISTRATION (matrice Node).
+  { key: 'journal', label: 'Journal de Bord', icon: Shield, section: 'CONFIGURATION', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'] },
   // ─── Module KPI — Performance des collaborateurs ─────────────────────────
   // ADMINISTRATEUR (global + paramétrage) ; DIRECTION_GENERALE (consultation
   // globale, R1) ; RESPONSABLE_SERVICE (portée forcée côté serveur à son
@@ -90,8 +101,11 @@ const allNavItems: { key: View; label: string; icon: typeof LayoutDashboard; bad
   // internes uniquement, Direction Générale incluse) : le serveur mesure
   // toujours l'utilisateur authentifié (JWT), propre à chacun.
   { key: 'ma-performance', label: 'Mon tableau de bord', icon: Gauge, section: 'PILOTAGE', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'] },
-  { key: 'ia', label: 'Intelligence IA', icon: Brain, badge: 'IA', section: 'IA', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'] },
-  { key: 'chat', label: 'Assistant IA', icon: MessageCircle, badge: 'Questions', section: 'IA', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'] },
+  // Intelligence IA + Assistant IA ouverts au RESPONSABLE_SERVICE (I-5) :
+  // outils transverses — le Edge l'admet déjà (readOnly /api/ia, /api/assistant
+  // roles) ; le menu seul lui était caché.
+  { key: 'ia', label: 'Intelligence IA', icon: Brain, badge: 'IA', section: 'IA', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE'] },
+  { key: 'chat', label: 'Assistant IA', icon: MessageCircle, badge: 'Questions', section: 'IA', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE', 'RESPONSABLE_SERVICE'] },
   { key: 'portail', label: 'Portail Client', icon: Globe, badge: 'Demo', section: 'CLIENT', roles: ['ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'] },
   // Aide & prise en main : visible de TOUS les rôles internes — un nouvel
   // utilisateur y trouve la navigation, le circuit d'un dossier, le rôle de

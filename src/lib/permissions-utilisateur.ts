@@ -96,8 +96,14 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
     utilisateurs: M,
     permissions: N,
     configuration: M,
-    journal: M,
-    'kpi-collaborateurs': M,
+    // journal + kpi-collaborateurs en CONSULTATION (audit permissions
+    // 18/12/2026, incohérences I-2/I-3 — honnêteté de l'affichage) : les
+    // seules écritures de ces deux modules (purge du Journal de Bord,
+    // objectifs/seuils KPI) exigent le niveau ADMINISTRATION et restent
+    // refusées au Edge pour la DG — le MODIFICATION affiché promettait un
+    // droit que le pare-feu ne peut pas appliquer.
+    journal: C,
+    'kpi-collaborateurs': C,
     ia: C,
     chat: C,
     portail: N,
@@ -122,8 +128,10 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
     utilisateurs: M,
     permissions: N,
     configuration: M,
-    journal: M,
-    'kpi-collaborateurs': M,
+    // journal + kpi-collaborateurs : CONSULTATION — même raisonnement que la
+    // DG (écritures du module réservées à l'ADMINISTRATION, incohérences I-2/I-3).
+    journal: C,
+    'kpi-collaborateurs': C,
     ia: C,
     chat: C,
     portail: N,
@@ -149,7 +157,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
     permissions: N,
     configuration: N,
     journal: N,
-    'kpi-collaborateurs': M,
+    'kpi-collaborateurs': C,
     ia: C,
     chat: C,
     portail: N,
@@ -174,7 +182,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
     permissions: N,
     configuration: N,
     journal: N,
-    'kpi-collaborateurs': M,
+    'kpi-collaborateurs': C,
     ia: C,
     chat: C,
     portail: N,
@@ -199,7 +207,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
     permissions: N,
     configuration: N,
     journal: N,
-    'kpi-collaborateurs': M,
+    'kpi-collaborateurs': C,
     ia: C,
     chat: C,
     portail: N,
@@ -225,7 +233,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
     permissions: N,
     configuration: N,
     journal: N,
-    'kpi-collaborateurs': M,
+    'kpi-collaborateurs': C,
     ia: C,
     chat: C,
     portail: N,
@@ -296,6 +304,14 @@ const ROUTE_VUES: Array<{ prefixe: string; vue: string }> = [
   { prefixe: '/api/baremes', vue: 'technique' },
   { prefixe: '/api/comptabilite', vue: 'comptabilite' },
   { prefixe: '/api/appels-fonds', vue: 'comptabilite' },
+  // Rapports mensuels PDF + envoi par courriel (audit permissions 18/12/2026,
+  // incohérence I-1) : SANS ce mapping, la route était hors matrice — le
+  // pare-feu Edge admet COMPTABILITE (readOnly DG/RS) mais les surcharges
+  // individuelles et le niveau du module « reporting » n'étaient JAMAIS
+  // évalués : un compte restreint (reporting = AUCUN ou CONSULTATION)
+  // conservait l'accès complet aux rapports financiers en appelant l'API
+  // directement (contournement §5 du cahier : exports et rapports).
+  { prefixe: '/api/reporting', vue: 'reporting' },
   { prefixe: '/api/contrats', vue: 'societes' },
   { prefixe: '/api/assures', vue: 'assures' },
   { prefixe: '/api/prestataires', vue: 'prestataires' },

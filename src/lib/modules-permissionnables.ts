@@ -91,15 +91,20 @@ export function estModulePermissionnable(key: string): boolean {
 // ─── SOURCE : « Matrice des accès par défaut — InnovA » du 14/12/2026 ────────
 // Les plafonds sont ALIGNÉS sur la matrice finale (DG = Responsable de
 // service ; permissions + portail réservés à l'ADMINISTRATEUR ; ia / chat /
-// direction en CONSULTATION pour tous les non-admins ; kpi-collaborateurs en
-// MODIFICATION pour tous les rôles internes ; pare-feu financier intact :
-// comptabilite + reporting restent AUCUN pour SANTE, comptabilite AUCUN pour
-// ACCUEIL, reporting AUCUN pour ACCUEIL et TECHNIQUE). La même table, calquée
-// rôle par rôle, définit DEFAUTS_PAR_ROLE (permissions-utilisateur.ts) :
-// l'héritage du rôle est exactement le périmètre Edge — la surcharge sert à
-// RESTREINDRE un compte individuel, ou à ÉTENDRE « aide » pour un rôle de
-// service (seule cellule où le plafond dépasse le défaut : les guides restent
-// éditables par surcharge, modèle GuideAide).
+// direction en CONSULTATION pour tous les non-admins ; pare-feu financier
+// intact : comptabilite + reporting restent AUCUN pour SANTE, comptabilite
+// AUCUN pour ACCUEIL, reporting AUCUN pour ACCUEIL et TECHNIQUE).
+// Mise à jour 18/12/2026 (audit des permissions, incohérences I-2/I-3) :
+// journal et kpi-collaborateurs passent en CONSULTATION pour tous les rôles
+// non-administrateurs — leurs seules écritures (purge du journal, objectifs/
+// seuils KPI) exigent ADMINISTRATION et le pare-feu les refuse déjà : le
+// plafond affiché doit refléter le droit réellement appliqué.
+// La même table, calquée rôle par rôle, définit DEFAUTS_PAR_ROLE
+// (permissions-utilisateur.ts) : l'héritage du rôle est exactement le
+// périmètre Edge — la surcharge sert à RESTREINDRE un compte individuel, ou
+// à ÉTENDRE « aide » pour un rôle de service (seule cellule où le plafond
+// dépasse le défaut : les guides restent éditables par surcharge, modèle
+// GuideAide).
 
 const C: NiveauPermission = 'CONSULTATION';
 const MOD: NiveauPermission = 'MODIFICATION';
@@ -111,7 +116,12 @@ const LIGNE_DIRECTION: Record<string, NiveauPermission> = {
   societes: MOD, sante: MOD,
   utilisateurs: MOD, // baseline Edge complète — écritures par défaut (matrice)
   permissions: 'AUCUN', // module réservé à l'ADMINISTRATEUR
-  configuration: MOD, journal: MOD, 'kpi-collaborateurs': MOD,
+  configuration: MOD,
+  // journal + kpi-collaborateurs : CONSULTATION (audit permissions 18/12/2026,
+  // incohérences I-2/I-3) — les écritures de ces deux modules (purge du
+  // Journal de Bord, objectifs/seuils KPI) exigent ADMINISTRATION et restent
+  // refusées au Edge pour DG/RS : le plafond affiché suit le réel.
+  journal: C, 'kpi-collaborateurs': C,
   ia: C, chat: C,
   portail: 'AUCUN', // module réservé à l'ADMINISTRATEUR
   aide: MOD,
@@ -126,7 +136,7 @@ export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>>
     direction: C, technique: C, assures: C, prestataires: C,
     ia: C, chat: C,
     aide: MOD, // extension par surcharge documentée (guides éditables — modèle GuideAide)
-    'kpi-collaborateurs': MOD,
+    'kpi-collaborateurs': C, // consultation seule : le paramétrage (objectifs/seuils) exige ADMINISTRATION — audit 18/12/2026 (I-3)
     comptabilite: 'AUCUN', reporting: 'AUCUN', utilisateurs: 'AUCUN',
     permissions: 'AUCUN', configuration: 'AUCUN', journal: 'AUCUN',
     portail: 'AUCUN',
@@ -137,7 +147,7 @@ export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>>
     direction: C, comptabilite: C, import: C,
     ia: C, chat: C,
     aide: MOD, // extension par surcharge documentée (guides éditables — modèle GuideAide)
-    'kpi-collaborateurs': MOD,
+    'kpi-collaborateurs': C, // consultation seule : le paramétrage (objectifs/seuils) exige ADMINISTRATION — audit 18/12/2026 (I-3)
     reporting: 'AUCUN', utilisateurs: 'AUCUN',
     permissions: 'AUCUN', configuration: 'AUCUN', journal: 'AUCUN',
     portail: 'AUCUN',
@@ -147,7 +157,7 @@ export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>>
     direction: C, technique: C, import: C, assures: C, prestataires: C, sante: C,
     ia: C, chat: C,
     aide: MOD, // extension par surcharge documentée (guides éditables — modèle GuideAide)
-    'kpi-collaborateurs': MOD,
+    'kpi-collaborateurs': C, // consultation seule : le paramétrage (objectifs/seuils) exige ADMINISTRATION — audit 18/12/2026 (I-3)
     utilisateurs: 'AUCUN', permissions: 'AUCUN',
     configuration: 'AUCUN', journal: 'AUCUN', portail: 'AUCUN',
   },
@@ -156,7 +166,7 @@ export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>>
     assures: C, prestataires: C, societes: C, technique: C, import: C,
     ia: C, chat: C,
     aide: MOD, // extension par surcharge documentée (guides éditables — modèle GuideAide)
-    'kpi-collaborateurs': MOD,
+    'kpi-collaborateurs': C, // consultation seule : le paramétrage (objectifs/seuils) exige ADMINISTRATION — audit 18/12/2026 (I-3)
     direction: C,
     comptabilite: 'AUCUN', reporting: 'AUCUN', utilisateurs: 'AUCUN',
     permissions: 'AUCUN', configuration: 'AUCUN', journal: 'AUCUN',

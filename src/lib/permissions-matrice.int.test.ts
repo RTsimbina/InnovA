@@ -192,4 +192,40 @@ suite('matrice sur PostgreSQL — héritage, surcharge, réinitialisation (§13)
     expect(matchPermission('/api/permissions/mes-permissions', 'GET', 'ACCUEIL').allowed).toBe(true);
     expect(matchPermission('/api/permissions/mes-permissions', 'POST', 'ACCUEIL').allowed).toBe(false);
   });
+
+  it('I-1 audit 18/12/2026 : /api/reporting est sous matrice — une restriction individuelle ferme l\u2019API des rapports financiers', async () => {
+    // AVANT la correction : /api/reporting était hors ROUTE_VUES — le Edge
+    // admettait COMPTABILITE mais la surcharge individuelle et le niveau du
+    // module « reporting » n'étaient JAMAIS évalués : un compte restreint
+    // gardait l'accès aux rapports financiers en appelant l'API directement.
+    // 1. Héritage : un COMPTABILITE (reporting = MODIFICATION par défaut)
+    //    lit et poste les rapports.
+    const avantLecture = await verifierPermissionUtilisateur('/api/reporting/rapport', 'GET', 'COMPTABILITE', ids.compta);
+    expect(avantLecture.ok).toBe(true);
+    const avantEcriture = await verifierPermissionUtilisateur('/api/reporting/rapport', 'POST', 'COMPTABILITE', ids.compta);
+    expect(avantEcriture.ok).toBe(true);
+    // 2. Restriction individuelle : reporting = AUCUN → l'API est fermée
+    //    (avant la correction : toujours autorisé — le contournement).
+    const r = await sauvegarderPermissions(ids.compta, 'COMPTABILITE', { reporting: 'AUCUN' }, { id: ids.admin, nom: 'Admin Test', role: 'ADMINISTRATEUR' });
+    expect(r.ok).toBe(true);
+    invaliderCachePermissions(ids.compta);
+    const apresLecture = await verifierPermissionUtilisateur('/api/reporting/rapport', 'GET', 'COMPTABILITE', ids.compta);
+    expect(apresLecture.ok).toBe(false);
+    expect(apresLecture.erreur).toContain('reporting');
+    // 3. Restriction CONSULTATION : lecture autorisée, envoi (POST) refusé.
+    await sauvegarderPermissions(ids.compta, 'COMPTABILITE', { reporting: 'CONSULTATION' }, { id: ids.admin, nom: 'Admin Test', role: 'ADMINISTRATEUR' });
+    invaliderCachePermissions(ids.compta);
+    expect((await verifierPermissionUtilisateur('/api/reporting/rapport', 'GET', 'COMPTABILITE', ids.compta)).ok).toBe(true);
+    expect((await verifierPermissionUtilisateur('/api/reporting/rapport', 'POST', 'COMPTABILITE', ids.compta)).ok).toBe(false);
+    // 4. Retour à l'héritage : la suppression de la surcharge rétablit le droit.
+    await sauvegarderPermissions(ids.compta, 'COMPTABILITE', { reporting: null }, { id: ids.admin, nom: 'Admin Test', role: 'ADMINISTRATEUR' });
+    invaliderCachePermissions(ids.compta);
+    expect((await verifierPermissionUtilisateur('/api/reporting/rapport', 'POST', 'COMPTABILITE', ids.compta)).ok).toBe(true);
+    const lignes = await db.permissionUtilisateur.findMany({ where: { utilisateurId: ids.compta } });
+    expect(lignes).toHaveLength(0);
+    // 5. DG (reporting = CONSULTATION hérité) : lecture oui, envoi non —
+    //    le pare-feu Edge refuse déjà l'écriture, la matrice le confirme.
+    expect((await verifierPermissionUtilisateur('/api/reporting/rapport', 'GET', 'DIRECTION_GENERALE', ids.dg)).ok).toBe(true);
+    expect((await verifierPermissionUtilisateur('/api/reporting/rapport', 'POST', 'DIRECTION_GENERALE', ids.dg)).ok).toBe(false);
+  });
 });
