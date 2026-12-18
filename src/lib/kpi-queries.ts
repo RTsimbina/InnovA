@@ -95,8 +95,17 @@ export async function getSocieteBreakdown(where?: Prisma.DossierWhereInput) {
  * Volume mensuel de dossiers reçus.
  * Sans plage : année complète (bornes et bucketing alignés sur le fuseau plateforme).
  * Avec plage : seuls les dossiers de la plage, mois zéro-remplis entre les bornes.
+ *
+ * Audit reporting 2026-12 : `societeId` filtre le volume sur UNE société
+ * (rapport mensuel filtré par entreprise, périmètre des rôles restreints).
+ * Avant, le volume restait global même quand le reste de la réponse était
+ * filtré par société — chiffres divergents entre sections du même rapport.
  */
-export async function getMonthlyVolume(year: number, plage?: PlagePeriode | null) {
+export async function getMonthlyVolume(
+  year: number,
+  plage?: PlagePeriode | null,
+  societeId?: string | null,
+) {
   const startDate = plage ? plage.debut : zonedBornesAnnee(year).debut;
   const endDate = plage ? plage.fin : zonedBornesAnnee(year).fin;
 
@@ -109,6 +118,7 @@ export async function getMonthlyVolume(year: number, plage?: PlagePeriode | null
     FROM "Dossier"
     WHERE "dateReception" >= ${startDate}
       AND "dateReception" <  ${endDate}
+      ${societeId ? Prisma.sql`AND "societeId" = ${societeId}` : Prisma.empty}
     GROUP BY month
     ORDER BY month
   `;
@@ -146,37 +156,59 @@ function zonedBornesAnnee(year: number): PlagePeriode {
    5. Average delays  (raw SQL – one query each)
    ────────────────────────────────────────────────────────────── */
 
-/** Avg days reception → paiement (PAYE only), filtrable sur la date de réception. */
-export async function getAvgDelaiPaiement(plage?: PlagePeriode | null): Promise<number> {
+/*
+ * Définition métier (audit reporting 2026-12, documentée) :
+ *   DÉLAI MOYEN DE PAIEMENT = moyenne en jours calendaires de
+ *   (datePaiement − dateReception), calculée UNIQUEMENT sur les dossiers
+ *   au statut PAYE portant les deux dates. La période filtre sur la date de
+ *   RÉCEPTION (dossiers reçus dans la période, quels que soient leurs
+ *   paiements) — même date de référence que tous les autres indicateurs.
+ *   `societeId` (optionnel) restreint au périmètre d'une société (rapport
+ *   filtré par entreprise, rôle externe) : avant, la moyenne restait globale
+ *   même quand le reste de la réponse était filtré.
+ */
+export async function getAvgDelaiPaiement(
+  plage?: PlagePeriode | null,
+  societeId?: string | null,
+): Promise<number> {
   const cond = plage ? Prisma.sql` AND "dateReception" >= ${plage.debut} AND "dateReception" < ${plage.fin}` : Prisma.empty;
+  const condSociete = societeId ? Prisma.sql` AND "societeId" = ${societeId}` : Prisma.empty;
   const rows: { avg: number | null }[] = await db.$queryRaw`
     SELECT COALESCE(ROUND(AVG(EXTRACT(EPOCH FROM ("datePaiement" - "dateReception")) / 86400), 2), 0) AS avg
     FROM "Dossier"
-    WHERE "statut" = 'PAYE' AND "datePaiement" IS NOT NULL AND "dateReception" IS NOT NULL${cond}
+    WHERE "statut" = 'PAYE' AND "datePaiement" IS NOT NULL AND "dateReception" IS NOT NULL${cond}${condSociete}
   `;
   return rows[0]?.avg ?? 0;
 }
 
 /** Avg days reception → traitement technique (all with both dates), filtrable. */
-export async function getAvgDelaiTransfert(plage?: PlagePeriode | null): Promise<number> {
+export async function getAvgDelaiTransfert(
+  plage?: PlagePeriode | null,
+  societeId?: string | null,
+): Promise<number> {
   const cond = plage ? Prisma.sql` AND "dateReception" >= ${plage.debut} AND "dateReception" < ${plage.fin}` : Prisma.empty;
+  const condSociete = societeId ? Prisma.sql` AND "societeId" = ${societeId}` : Prisma.empty;
   const rows: { avg: number | null }[] = await db.$queryRaw`
     SELECT COALESCE(ROUND(AVG(EXTRACT(EPOCH FROM ("dateTraitementTechnique" - "dateReception")) / 86400), 2), 0) AS avg
     FROM "Dossier"
-    WHERE "dateTraitementTechnique" IS NOT NULL AND "dateReception" IS NOT NULL${cond}
+    WHERE "dateTraitementTechnique" IS NOT NULL AND "dateReception" IS NOT NULL${cond}${condSociete}
   `;
   return rows[0]?.avg ?? 0;
 }
 
 /** Avg days reception → traitement technique (EN_ANALYSE / VALIDE / REJETE only), filtrable. */
-export async function getAvgDelaiAnalyse(plage?: PlagePeriode | null): Promise<number> {
+export async function getAvgDelaiAnalyse(
+  plage?: PlagePeriode | null,
+  societeId?: string | null,
+): Promise<number> {
   const cond = plage ? Prisma.sql` AND "dateReception" >= ${plage.debut} AND "dateReception" < ${plage.fin}` : Prisma.empty;
+  const condSociete = societeId ? Prisma.sql` AND "societeId" = ${societeId}` : Prisma.empty;
   const rows: { avg: number | null }[] = await db.$queryRaw`
     SELECT COALESCE(ROUND(AVG(EXTRACT(EPOCH FROM ("dateTraitementTechnique" - "dateReception")) / 86400), 2), 0) AS avg
     FROM "Dossier"
     WHERE "statut" IN ('EN_ANALYSE','VALIDE','REJETE')
       AND "dateTraitementTechnique" IS NOT NULL
-      AND "dateReception"        IS NOT NULL${cond}
+      AND "dateReception"        IS NOT NULL${cond}${condSociete}
   `;
   return rows[0]?.avg ?? 0;
 }

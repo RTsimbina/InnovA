@@ -5,7 +5,7 @@ import {
   getAvgDelaiPaiement, getAvgDelaiTransfert, getAvgDelaiAnalyse,
   getGestionnaireProductivite, round2,
 } from "@/lib/kpi-queries";
-import { plageDepuisParams, filtreDateChamp } from "@/lib/periodes";
+import { plageDepuisParams, filtreDateChamp, anneeCouranteFuseau } from "@/lib/periodes";
 import {
   perimetreDepuisHeaders,
   refuserHorsPerimetre,
@@ -44,9 +44,10 @@ export async function GET(request: NextRequest) {
     const emptyMonthly: { mois: string; nbDossiers: number }[] = [];
     const emptyProductivite: { gestionnaireNom: string; service: string; nbDossiers: number; montantTraite: number; tempsMoyenTraitement: number }[] = [];
 
-    const currentYear = new Date().getFullYear();
+    // Année par défaut dans le fuseau de la plateforme (Antananarivo) :
+    // éviter un décalage d'année pendant les 3 heures entourant le 1er janvier.
     const yearParam = request.nextUrl.searchParams.get('annee');
-    const annee = yearParam ? parseInt(yearParam, 10) : currentYear;
+    const annee = yearParam ? parseInt(yearParam, 10) : anneeCouranteFuseau();
 
     // ─── Isolation des données : périmètre société forcé depuis le JWT ────
     const perimetre = perimetreDepuisHeaders(request.headers);
@@ -58,15 +59,21 @@ export async function GET(request: NextRequest) {
     const plage = plageDepuisParams(request.nextUrl.searchParams);
     const where = avecPerimetreSociete(filtreDateChamp('dateReception', plage), perimetre);
 
+    // Les agrégats SQL bruts (volume mensuel, délais moyens) reçoivent le
+    // MÊME périmètre que les agrégats Prisma : sans lui, un rôle restreint
+    // voyait des moyennes/volumes calculés sur TOUTES les sociétés
+    // (audit reporting 2026-12 — fuite d'agrégats inter-sociétés corrigée).
+    const societeIdPerimetre = perimetre.restricted ? perimetre.societeId : undefined;
+
     const [statuts, sums, parSociete, volumeMensuel, delaiPaiement, delaiTransfert, delaiAnalyse, productivite] =
       await Promise.all([
         safe("getStatutCounts", () => getStatutCounts(where), emptyStatuts),
         safe("getTotalSums", () => getTotalSums(where), emptySums),
         safe("getSocieteBreakdown", () => getSocieteBreakdown(where), emptySociete),
-        safe("getMonthlyVolume", () => getMonthlyVolume(annee, plage), emptyMonthly),
-        safe("getAvgDelaiPaiement", () => getAvgDelaiPaiement(plage), 0),
-        safe("getAvgDelaiTransfert", () => getAvgDelaiTransfert(plage), 0),
-        safe("getAvgDelaiAnalyse", () => getAvgDelaiAnalyse(plage), 0),
+        safe("getMonthlyVolume", () => getMonthlyVolume(annee, plage, societeIdPerimetre), emptyMonthly),
+        safe("getAvgDelaiPaiement", () => getAvgDelaiPaiement(plage, societeIdPerimetre), 0),
+        safe("getAvgDelaiTransfert", () => getAvgDelaiTransfert(plage, societeIdPerimetre), 0),
+        safe("getAvgDelaiAnalyse", () => getAvgDelaiAnalyse(plage, societeIdPerimetre), 0),
         safe("getGestionnaireProductivite", () => getGestionnaireProductivite(plage, perimetre), emptyProductivite),
       ]);
 

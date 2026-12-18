@@ -76,6 +76,12 @@ export async function POST(request: NextRequest) {
     const authError = await checkAuth(request);
     if (authError) return authError;
 
+    // ─── Isolation des données : garde fail-closed (défense en profondeur —
+    // la matrice Edge n'admet déjà que des rôles internes pour l'écriture, mais
+    // toute écriture applique le même refus hors périmètre que les lectures) ─
+    const isolationError = refuserHorsPerimetre(perimetreDepuisHeaders(request.headers));
+    if (isolationError) return isolationError;
+
     // ─── Validation Zod centralisée (montant positif, dates, enum statut) ──
     const parsed = await parseJsonBody(request, contratCreateSchema);
     if (!parsed.success) return parsed.response;

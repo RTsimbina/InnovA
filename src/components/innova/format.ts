@@ -17,7 +17,10 @@ export function formatDate(date: string | Date | null | undefined): string {
   if (!date) return '—';
   const d = new Date(date);
   if (isNaN(d.getTime())) return '—';
-  return new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(d);
+  // Fuseau de la PLATEFORME (Indian/Antananarivo, audit 2026-12) — pas l'heure
+  // du navigateur : une date enregistrée près de minuit UTC s'affiche
+  // identiquement partout (plus aucun décalage d'un jour lié au client).
+  return new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Indian/Antananarivo' }).format(d);
 }
 
 // ─── Statuts — délégués à la source de vérité src/lib/statuts.ts ───────────

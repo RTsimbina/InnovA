@@ -41,8 +41,12 @@ vi.mock('@/lib/audit-log', () => ({
   getUserInfoFromRequest: infoMock.getUserInfoFromRequest,
 }));
 
+const iso = vi.hoisted(() => ({
+  perimetreDepuisHeaders: vi.fn(() => ({}) as Record<string, unknown>),
+}));
+
 vi.mock('@/lib/data-isolation', () => ({
-  perimetreDepuisHeaders: vi.fn(() => ({})),
+  perimetreDepuisHeaders: iso.perimetreDepuisHeaders,
   refuserHorsPerimetre: vi.fn(() => null),
   avecPerimetreSociete: vi.fn((where: unknown) => where),
 }));
@@ -50,6 +54,9 @@ vi.mock('@/lib/data-isolation', () => ({
 vi.mock('@/lib/periodes', () => ({
   plageDepuisParams: vi.fn(() => ({ debut: new Date('2026-01-01'), fin: new Date('2026-12-31') })),
   filtreDateChamp: vi.fn(() => ({})),
+  // Année courante au fuseau plateforme (audit 2026-12 : la route l'utilise
+  // comme année par défaut — plus new Date().getFullYear() en heure serveur).
+  anneeCouranteFuseau: vi.fn(() => 2026),
 }));
 
 import { GET } from './route';
@@ -66,6 +73,7 @@ function req(): NextRequest {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  iso.perimetreDepuisHeaders.mockReturnValue({});
   queries.getStatutCounts.mockResolvedValue({ RECU: 10, EN_ANALYSE: 3, VALIDE: 4, PAYE: 3, REJETE: 1, EN_PAIEMENT: 2 });
   queries.getTotalSums.mockResolvedValue({ total: 10, montantReclame: 1000, montantPaye: 700, montantValide: 800 });
   queries.getSocieteBreakdown.mockResolvedValue([
@@ -118,5 +126,33 @@ describe('scopage /api/kpis par rôle', () => {
     expect(d.parSociete).toHaveLength(1);
     expect(d.direction).toBeUndefined();
     expect(d.productivite).toBeUndefined();
+  });
+});
+
+describe('scopage /api/kpis — périmètre société sur les agrégats SQL (audit 2026-12)', () => {
+  it('rôle restreint : volume mensuel et délais moyens filtrés sur SA société', async () => {
+    // Périmètre restreint simulé (rôle externe rattaché à une société)
+    iso.perimetreDepuisHeaders.mockReturnValue({ restricted: true, societeId: 's-1', refusal: null });
+    infoMock.getUserInfoFromRequest.mockResolvedValue({ id: 'u-ext', nom: 'Contact', role: 'CONTACT_ENTREPRISE' });
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+
+    // Les agrégats SQL bruts reçoivent le MÊME périmètre que les agrégats
+    // Prisma — avant la correction, ils étaient calculés sur TOUTES les
+    // sociétés (fuite d'agrégats inter-sociétés).
+    expect(queries.getMonthlyVolume.mock.calls[0][2]).toBe('s-1');
+    expect(queries.getAvgDelaiPaiement.mock.calls[0][1]).toBe('s-1');
+    expect(queries.getAvgDelaiTransfert.mock.calls[0][1]).toBe('s-1');
+    expect(queries.getAvgDelaiAnalyse.mock.calls[0][1]).toBe('s-1');
+  });
+
+  it('rôle interne : aucun filtre société sur les agrégats SQL (global)', async () => {
+    iso.perimetreDepuisHeaders.mockReturnValue({ restricted: false, societeId: null, refusal: null });
+    infoMock.getUserInfoFromRequest.mockResolvedValue({ id: 'u-admin', nom: 'Admin', role: 'ADMINISTRATEUR' });
+
+    await GET(req());
+    expect(queries.getMonthlyVolume.mock.calls[0][2]).toBeUndefined();
+    expect(queries.getAvgDelaiPaiement.mock.calls[0][1]).toBeUndefined();
   });
 });

@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
-import { Building2, DollarSign, Clock, CheckCircle2, Plus, FileBarChart, TrendingUp, Loader2, RefreshCw, AlertTriangle } from 'lucide-react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Building2, DollarSign, Clock, CheckCircle2, Plus, FileBarChart, TrendingUp, Loader2, RefreshCw, AlertTriangle, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -14,6 +14,7 @@ import { CONTRAT_STATUTS, APPEL_FONDS_STATUTS, APPEL_FONDS_STATUT_VALEURS } from
 import { formatMontant, formatDate } from './format';
 import { usePeriode } from '@/lib/periode-context';
 import { useOngletUrl } from '@/lib/use-url-state';
+import { partiesLocales, versDateISO } from '@/lib/periodes';
 
 interface Contrat {
   id: string; reference: string; budgetAnnuel: number; budgetUtilise: number;
@@ -65,12 +66,14 @@ const CHOIX_MODE_CALCUL = [
 const MOIS_NOMS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
 
 export default function ReportingView() {
-  const { queryString: qsPeriode, selection: selectionPeriode } = usePeriode();
+  const { queryString: qsPeriode, selection: selectionPeriode, libelle: libellePeriode } = usePeriode();
   // L'onglet actif vit dans l'URL (contrats / appels de fonds / rapport) :
   // restauré après actualisation, partageable par lien.
   const [tab, setTab] = useOngletUrl(ONGLETS_REPORTING, 'contrats');
   const [contrats, setContrats] = useState<Contrat[]>([]);
-  const [rapportMois, setRapportMois] = useState(new Date().getMonth() + 1);
+  // Mois du rapport par défaut = mois courant au fuseau de la plateforme
+  // (Antananarivo) — pas l'heure du navigateur (audit 2026-12, harmonisation).
+  const [rapportMois, setRapportMois] = useState(() => partiesLocales(new Date()).mois);
   const [generatingRapport, setGeneratingRapport] = useState(false);
 
   const handleGenererRapport = async () => {
@@ -134,7 +137,15 @@ export default function ReportingView() {
   // Paramétrage sauvegardé par société (préremplissage du choix)
   const [parametrages, setParametrages] = useState<Record<string, { mode: string; periodicite: string; parametres: { fondsRoulement?: number; tauxPourcent?: number; masseSalarialeTrimestrielle?: number; formule?: string } }>>({});
 
+  // Référence d'exclusion mutuelle des chargements (persiste entre renders).
+  const chargementEnCours = useRef(false);
+
   const loadData = useCallback(async () => {
+    // Garde anti-chevauchement : si un chargement est déjà en cours, on ne
+    // relance pas (l'intervalle 60 s et le retour sur l'onglet ne peuvent plus
+    // déclencher des requêtes simultanées ni des doublons — audit 2026-12).
+    if (chargementEnCours.current) return;
+    chargementEnCours.current = true;
     setLoading(true);
     try {
       // Filtre de période partagé :
@@ -159,7 +170,7 @@ export default function ReportingView() {
       // dernier état connu, jamais remplacés silencieusement par du vide.
       setErreurChargement(true);
     }
-    finally { setLoading(false); }
+    finally { setLoading(false); chargementEnCours.current = false; }
   }, [qsPeriode]);
 
   useEffect(() => { loadData(); }, [loadData]);
@@ -266,9 +277,27 @@ export default function ReportingView() {
 
   async function marquerRegle(id: string) {
     try {
-      const res = await fetch(`/api/appels-fonds/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ statut: 'REGLE', datePaiement: new Date().toISOString().split('T')[0], reference: `PAIE-${Date.now()}` }) });
+      const res = await fetch(`/api/appels-fonds/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ statut: 'REGLE', datePaiement: versDateISO(new Date()), reference: `PAIE-${Date.now()}` }) });
       if (res.ok) { toast.success('Appel marqué comme réglé'); loadData(); }
-    } catch { toast.error('Erreur'); }
+      else {
+        const data = await res.json().catch(() => null);
+        toast.error(data?.erreur || 'Erreur lors du règlement');
+      }
+    } catch { toast.error('Erreur réseau'); }
+  }
+
+  // Annulation d'un appel de fonds (transition EN_ATTENTE/REGLE → ANNULE,
+  // matrice statuts.ts) : l'API libère le budget dans la même transaction et
+  // l'actualisation immédiate reflète le nouveau solde dans les tableaux.
+  async function annulerAppel(id: string) {
+    try {
+      const res = await fetch(`/api/appels-fonds/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ statut: 'ANNULE' }) });
+      if (res.ok) { toast.success('Appel de fonds annulé — budget libéré'); loadData(); }
+      else {
+        const data = await res.json().catch(() => null);
+        toast.error(data?.erreur || 'Erreur lors de l\'annulation');
+      }
+    } catch { toast.error('Erreur réseau'); }
   }
 
   const totalBudget = contrats.reduce((s, c) => s + (c.budgetAnnuel || 0), 0);
@@ -294,6 +323,9 @@ export default function ReportingView() {
               })}
             </span>
           )}
+          {/* Société et période affichées : le lecteur sait toujours de quel
+              périmètre les tableaux couverts (audit 2026-12, exigence D). */}
+          <span aria-label="Période affichée">— Période : <span className="font-medium text-foreground">{libellePeriode}</span></span>
         </div>
         {erreurChargement && (
           <Badge variant="outline" className="text-xs border-red-200 text-red-700 dark:border-red-800 dark:text-red-300">
@@ -483,6 +515,11 @@ export default function ReportingView() {
                         {a.statut === 'EN_ATTENTE' && (
                           <Button size="sm" variant="outline" onClick={() => marquerRegle(a.id)} className="text-xs h-7 text-brand-600 border-brand-200 dark:border-brand-800">
                             <CheckCircle2 className="size-3 mr-1" />Marquer réglé
+                          </Button>
+                        )}
+                        {(a.statut === 'EN_ATTENTE' || a.statut === 'REGLE') && (
+                          <Button size="sm" variant="outline" onClick={() => annulerAppel(a.id)} className="text-xs h-7 text-red-600 border-red-200 dark:border-red-800">
+                            <XCircle className="size-3 mr-1" />Annuler
                           </Button>
                         )}
                       </td>

@@ -82,6 +82,9 @@ export const rapportMensuelSchema = z.object({
     .int("L'année doit être un entier")
     .min(2000, "Année invalide")
     .max(2100, "Année invalide"),
+  // Filtre entreprise optionnel (audit reporting 2026-12) : le PDF envoyé par
+  // courriel peut couvrir une seule société — mêmes règles que le GET de la vue.
+  societeId: idOptionnel,
   destinataires: z
     .array(emailSchema)
     .max(20, "20 destinataires maximum")

@@ -74,6 +74,14 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
   try {
     const authError = await checkAuth(request);
     if (authError) return authError;
+
+    // ─── Isolation des données (RLS applicatif) : garde fail-closed — un
+    // rôle restreint ne peut pas modifier un contrat par son identifiant
+    // (audit 2026-12 : l'import était présent sans être appelé) ────────────
+    const perimetre = perimetreDepuisHeaders(request.headers);
+    const isolationError = refuserHorsPerimetre(perimetre);
+    if (isolationError) return isolationError;
+
     const { id } = await params;
     const { nom: userName, id: userId } = await getUserInfoFromRequest(request);
 
@@ -82,7 +90,14 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (!parsed.success) return parsed.response;
     const { reference, budgetAnnuel, dateDebut, dateFin, statut } = parsed.data;
 
-    const existing = await db.contrat.findUnique({ where: { id } });
+    // Le contrat visé doit appartenir à la société du périmètre (404 si
+    // absent — ne pas révéler l'existence d'un contrat d'une autre société).
+    const existing = await db.contrat.findUnique({
+      where:
+        perimetre.restricted && perimetre.societeId
+          ? { id, societeId: perimetre.societeId }
+          : { id },
+    });
     if (!existing) {
       return NextResponse.json({ erreur: 'Contrat introuvable.' }, { status: 404 });
     }
@@ -163,11 +178,21 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   try {
     const authError = await checkAuth(request);
     if (authError) return authError;
+
+    // ─── Isolation des données (RLS applicatif) : garde fail-closed ────────
+    const perimetre = perimetreDepuisHeaders(request.headers);
+    const isolationError = refuserHorsPerimetre(perimetre);
+    if (isolationError) return isolationError;
+
     const { id } = await params;
     const { nom: userName, id: userId } = await getUserInfoFromRequest(request);
 
+    // Le contrat visé doit appartenir à la société du périmètre (404).
     const existing = await db.contrat.findUnique({
-      where: { id },
+      where:
+        perimetre.restricted && perimetre.societeId
+          ? { id, societeId: perimetre.societeId }
+          : { id },
       include: { _count: { select: { appelsDeFonds: true } } },
     });
 

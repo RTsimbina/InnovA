@@ -21,6 +21,7 @@ import { Decimal } from '@/lib/money';
 const dbMocks = vi.hoisted(() => ({
   appelFindMany: vi.fn(),
   contratFindMany: vi.fn(),
+  societeFindUnique: vi.fn(),
 }));
 
 const kpiMocks = vi.hoisted(() => ({
@@ -39,6 +40,7 @@ vi.mock('@/lib/db', () => ({
   db: {
     appelDeFonds: { findMany: dbMocks.appelFindMany },
     contrat: { findMany: dbMocks.contratFindMany },
+    societe: { findUnique: dbMocks.societeFindUnique },
   },
 }));
 
@@ -63,11 +65,28 @@ vi.mock('@/lib/mail', () => ({
   envoyerCourriel: vi.fn().mockResolvedValue({ accepte: false, motif: 'non testé' }),
 }));
 
-import { GET } from './route';
+import { GET, POST } from './route';
 
 function requeteGet(query = ''): NextRequest {
-  const r = new Request(`http://localhost/api/reporting/rapport${query}`);
+  const r = new Request(`http://localhost/api/reporting/rapport${query}`, {
+    headers: {
+      // Rôle interne simulé (le middleware injecte x-user-role depuis le JWT).
+      // La garde fail-closed refuse PRESTATAIRE / rôle inconnu / externe sans
+      // société (audit 2026-12).
+      'x-user-role': 'ADMINISTRATEUR',
+    },
+  });
   Object.defineProperty(r, 'nextUrl', { value: new URL(`http://localhost/api/reporting/rapport${query}`) });
+  return r as unknown as NextRequest;
+}
+
+function requetePost(body: unknown, role = 'ADMINISTRATEUR'): NextRequest {
+  const r = new Request('http://localhost/api/reporting/rapport', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-user-role': role },
+    body: JSON.stringify(body),
+  });
+  Object.defineProperty(r, 'nextUrl', { value: new URL('http://localhost/api/reporting/rapport') });
   return r as unknown as NextRequest;
 }
 
@@ -103,6 +122,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   dbMocks.appelFindMany.mockResolvedValue(APPELS);
   dbMocks.contratFindMany.mockResolvedValue(CONTRATS);
+  dbMocks.societeFindUnique.mockResolvedValue({ nom: 'CNAPS' });
 });
 
 describe('GET /api/reporting/rapport — période honorée', () => {
@@ -182,7 +202,71 @@ describe('GET /api/reporting/rapport — appels de fonds et fonds disponibles', 
     const data = rapportMocks.genererRapportMensuel.mock.calls[0][0];
     // Les appels et les contrats fournis au PDF proviennent de requêtes
     // filtrées sur la période et la société — le PDF ne peut pas diverger.
-    expect(data.periode).toBe('Mars 2026');
+    expect(data.periode).toBe('Mars 2026 — CNAPS');
     expect(dbMocks.appelFindMany.mock.calls[0][0].where.dateAppel).toBeDefined();
+  });
+});
+
+describe('GET /api/reporting/rapport — périmètre société harmonisé (audit 2026-12)', () => {
+  it('le volume mensuel EST filtré sur la société sélectionnée', async () => {
+    await GET(requeteGet('?mois=3&annee=2026&societeId=s-1'));
+    expect(kpiMocks.getMonthlyVolume.mock.calls[0][2]).toBe('s-1');
+    // Sans filtre : toutes les sociétés
+    await GET(requeteGet('?mois=3&annee=2026'));
+    expect(kpiMocks.getMonthlyVolume.mock.calls[1][2]).toBeUndefined();
+  });
+
+  it('le délai moyen EST filtré sur la société sélectionnée (avant : global)', async () => {
+    await GET(requeteGet('?mois=3&annee=2026&societeId=s-1'));
+    expect(kpiMocks.getAvgDelaiPaiement.mock.calls[0][1]).toBe('s-1');
+    // La plage reste identique à celle des autres indicateurs (bornes Antananarivo)
+    expect(kpiMocks.getAvgDelaiPaiement.mock.calls[0][0].debut.toISOString()).toBe('2026-02-28T21:00:00.000Z');
+  });
+
+  it("l'en-tête du PDF affiche la société filtrée (« Période : Mars 2026 — CNAPS »)", async () => {
+    await GET(requeteGet('?mois=3&annee=2026&societeId=s-1'));
+    const data = rapportMocks.genererRapportMensuel.mock.calls[0][0];
+    expect(data.periode).toBe('Mars 2026 — CNAPS');
+  });
+});
+
+describe('GET /api/reporting/rapport — garde fail-closed (défense en profondeur)', () => {
+  it('PRESTATAIRE → 403 (aucun PDF généré)', async () => {
+    const r = new Request('http://localhost/api/reporting/rapport?mois=3&annee=2026', {
+      headers: { 'x-user-role': 'PRESTATAIRE' },
+    });
+    Object.defineProperty(r, 'nextUrl', { value: new URL('http://localhost/api/reporting/rapport?mois=3&annee=2026') });
+    const res = await GET(r as unknown as NextRequest);
+    expect(res.status).toBe(403);
+    expect(rapportMocks.genererRapportMensuel).not.toHaveBeenCalled();
+  });
+
+  it('rôle inconnu → 403 (fail-closed par défaut)', async () => {
+    const r = new Request('http://localhost/api/reporting/rapport', {
+      headers: { 'x-user-role': 'ROLE_INVENTE' },
+    });
+    Object.defineProperty(r, 'nextUrl', { value: new URL('http://localhost/api/reporting/rapport') });
+    const res = await GET(r as unknown as NextRequest);
+    expect(res.status).toBe(403);
+  });
+});
+
+describe('POST /api/reporting/rapport — filtre entreprise honoré + garde', () => {
+  it('societeId du corps est transmis au PDF (rapport envoyé = rapport téléchargé)', async () => {
+    const res = await POST(requetePost({ mois: 3, annee: 2026, societeId: 's-1' }));
+    expect(res.status).toBe(200);
+    // Le PDF a été construit avec le filtre entreprise (contrats filtrés).
+    expect(dbMocks.contratFindMany.mock.calls[0][0].where).toEqual({ societeId: 's-1' });
+  });
+
+  it('PRESTATAIRE → 403, aucune génération ni envoi', async () => {
+    const res = await POST(requetePost({ mois: 3, annee: 2026 }, 'PRESTATAIRE'));
+    expect(res.status).toBe(403);
+    expect(rapportMocks.genererRapportMensuel).not.toHaveBeenCalled();
+  });
+
+  it('mois invalide dans le corps → 400 (schéma Zod)', async () => {
+    const res = await POST(requetePost({ mois: 13, annee: 2026 }));
+    expect(res.status).toBe(400);
   });
 });

@@ -13,6 +13,8 @@ import {
 } from "@/lib/kpi-queries";
 import { calculerBudgetContrat } from "@/lib/budget-contrats";
 import { enNombre } from "@/lib/money";
+import { calculePlage } from "@/lib/periodes";
+import { perimetreDepuisHeaders, refuserHorsPerimetre } from "@/lib/data-isolation";
 
 const MOIS_NOMS = [
   "Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
@@ -33,14 +35,20 @@ const rapportParamsSchema = z.object({
 });
 
 /**
- * Bornes du mois en fuseau Antananarivo (UTC+3 fixe) — MÊME convention que
- * les agrégats kpi-queries (zonedBornesAnnee) : les indicateurs du PDF et
- * ceux de l'application couvrent exactement les mêmes instants.
+ * Bornes du mois en fuseau Antananarivo (UTC+3 fixe) — calculées par la
+ * fonction PARTAGÉE calculePlage (periodes.ts), même convention que les
+ * agrégats kpi-queries et le filtre de période de l'application : les
+ * indicateurs du PDF et ceux des tableaux couvrent exactement les mêmes
+ * instants (fin de duplication bornesMois locale).
  */
 function bornesMois(annee: number, mois: number) {
-  const debut = new Date(Date.UTC(annee, mois - 1, 1) - 3 * 60 * 60 * 1000);
-  const fin = new Date(Date.UTC(annee, mois, 1) - 3 * 60 * 60 * 1000);
-  return { debut, fin };
+  const plage = calculePlage({ mode: "MENSUEL", annee, index: mois });
+  if (!plage) {
+    // Invérifiable par construction (mois validé 1-12 par Zod) — garde
+    // défensive : jamais de bornes Invalid Date envoyées à la base.
+    throw new Error(`Période mensuelle invalide : ${mois}/${annee}`);
+  }
+  return plage;
 }
 
 const LABEL_APPEL: Record<string, string> = Object.fromEntries(
@@ -60,15 +68,33 @@ async function buildReportData(
   };
   const plage = { debut, fin };
 
+  // Nom de la société filtrée — affiché dans l'en-tête du PDF (« Période :
+  // Mois Année — Société ») : le lecteur sait IMMÉDIATEMENT quel périmètre
+  // couvre le document (audit 2026-12, exigence affichage société/période).
+  const societeFiltree = societeId
+    ? await db.societe.findUnique({
+        where: { id: societeId },
+        select: { nom: true },
+      })
+    : null;
+
   const [statuts, sums, parSociete, volumeMensuel, delaiMoyenGlobal, appels, contrats] =
     await Promise.all([
       getStatutCounts(periodeFilter),
       getTotalSums(periodeFilter),
       getSocieteBreakdown(periodeFilter),
-      getMonthlyVolume(annee),
+      // Volume mensuel de l'ANNÉE, restreint à la société filtrée quand une
+      // entreprise est sélectionnée (avant : volume global → section du PDF
+      // divergente du reste du rapport filtré).
+      getMonthlyVolume(annee, null, societeId),
       // Harmonisation : le délai moyen est calculé sur la MÊME période que
-      // les autres indicateurs (avant : moyenne globale hors période).
-      getAvgDelaiPaiement(plage),
+      // les autres indicateurs (avant : moyenne globale hors période) et sur
+      // le MÊME périmètre société (avant : moyenne toutes sociétés malgré le
+      // filtre entreprise).
+      // Définition métier (documentée dans kpi-queries.ts) : moyenne en
+      // jours de (datePaiement − dateReception) sur les dossiers PAYE reçus
+      // dans la période.
+      getAvgDelaiPaiement(plage, societeId),
       // ─── Appels de fonds du mois (date d'appel ∈ période) ────────────────
       db.appelDeFonds.findMany({
         where: {
@@ -140,7 +166,9 @@ async function buildReportData(
   };
 
   return {
-    periode: `${MOIS_NOMS[mois - 1]} ${annee}`,
+    periode: societeFiltree
+      ? `${MOIS_NOMS[mois - 1]} ${annee} — ${societeFiltree.nom}`
+      : `${MOIS_NOMS[mois - 1]} ${annee}`,
     direction: {
       totalRecus: c("RECU"),
       totalTraites: c("VALIDE") + c("PAYE"),
@@ -173,12 +201,21 @@ export async function POST(request: NextRequest) {
     const authError = await checkAuth(request);
     if (authError) return authError;
 
+    // ─── Isolation des données : garde fail-closed (défense en profondeur —
+    // la matrice Edge n'admet déjà que des rôles internes, mais toute route
+    // de lecture de montants applique le même refus hors périmètre) ────────
+    const isolationError = refuserHorsPerimetre(perimetreDepuisHeaders(request.headers));
+    if (isolationError) return isolationError;
+
     // ─── Validation Zod centralisée (mois 1-12, année, emails destinataires) ─
     const parsed = await parseJsonBody(request, rapportMensuelSchema);
     if (!parsed.success) return parsed.response;
-    const { mois, annee, destinataires } = parsed.data;
+    const { mois, annee, destinataires, societeId } = parsed.data;
 
-    const pdfBuffer = await construirePdf(mois, annee);
+    // Le filtre entreprise du corps est honoré : le PDF envoyé couvre la
+    // même société et la même période que le GET de la vue (plus aucune
+    // divergence entre rapport téléchargé et rapport envoyé).
+    const pdfBuffer = await construirePdf(mois, annee, societeId || undefined);
 
     if (destinataires && destinataires.length > 0) {
       // Emails validés et limités à 20 par le schéma Zod
@@ -225,6 +262,12 @@ export async function GET(request: NextRequest) {
   try {
     const authError = await checkAuth(request);
     if (authError) return authError;
+
+    // ─── Isolation des données : garde fail-closed (défense en profondeur —
+    // la matrice Edge n'admet déjà que des rôles internes, globaux par
+    // nature ; PRESTATAIRE et rôle inconnu sont refusés ici aussi) ─────────
+    const isolationError = refuserHorsPerimetre(perimetreDepuisHeaders(request.headers));
+    if (isolationError) return isolationError;
 
     // Période demandée par la vue (mois/annee) + filtre entreprise —
     // mois courant par défaut. Audit reporting 2026-12 : avant, les
