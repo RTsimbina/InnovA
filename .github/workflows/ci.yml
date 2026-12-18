@@ -85,7 +85,7 @@ jobs:
       - name: Schéma de recette à niveau (migrations Prisma)
         run: npx prisma migrate deploy
 
-      - name: Tests d'intégration réels (5 suites, données synthétiques)
+      - name: Tests d'intégration réels (7 suites, données synthétiques)
         run: >-
           npm run test --
           src/lib/plafond-concurrence.int.test.ts
@@ -93,3 +93,5 @@ jobs:
           src/lib/kpi-module.int.test.ts
           src/lib/historique-protection.int.test.ts
           src/lib/anomalies-detect.int.test.ts
+          src/lib/permissions-matrice.int.test.ts
+          src/lib/appels-fonds-service.int.test.ts

@@ -16,6 +16,7 @@ import { useState } from 'react';
 import {
   Dialog,
   DialogContent,
+  DialogTitle,
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import DossierHeader, { type OngletDossier } from './dossiers/dossier-header';
@@ -48,6 +49,9 @@ export default function DossierDetail({ dossierId, onClose }: DossierDetailProps
     return (
       <Dialog open onOpenChange={() => onClose()}>
         <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-hidden p-0">
+          {/* Titre invisible : exigé par Radix pour l'accessibilité des
+              lecteurs d'écran (le squelette de chargement n'a pas d'en-tête). */}
+          <DialogTitle className="sr-only">Chargement du dossier…</DialogTitle>
           <div className="p-6 space-y-4">
             <Skeleton className="h-6 w-64" />
             <Skeleton className="h-4 w-40" />
@@ -65,6 +69,10 @@ export default function DossierDetail({ dossierId, onClose }: DossierDetailProps
   return (
     <Dialog open onOpenChange={() => onClose()}>
       <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-hidden p-0 flex flex-col">
+        {/* Titre invisible (accessibilité Radix) : l'en-tête visible reste
+            porté par DossierHeader, mais les lecteurs d'écran ont besoin d'un
+            DialogTitle nommé pour le dialogue. */}
+        <DialogTitle className="sr-only">Dossier {dossier.numeroDossier}</DialogTitle>
         {/* En-tête + onglets */}
         <DossierHeader
           dossier={dossier}

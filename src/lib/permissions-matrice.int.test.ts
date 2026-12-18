@@ -83,7 +83,9 @@ suite('matrice sur PostgreSQL — héritage, surcharge, réinitialisation (§13)
     for (const id of [ids.accueil, ids.technique, ids.compta, ids.sante, ids.dg, ids.admin]) {
       const u = await db.utilisateur.findUnique({ where: { id } });
       const effectifs = await niveauxEffectifs(u!.role, id);
-      expect(Object.keys(effectifs).sort()).toHaveLength(20);
+      // 19 modules : la vue « Suivi des anomalies » a été retirée du registre
+      // (commit 622f7f9) — l'assertion historique de 20 clés était périmée.
+      expect(Object.keys(effectifs).sort()).toHaveLength(19);
     }
   });
 

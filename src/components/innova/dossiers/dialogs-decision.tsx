@@ -33,7 +33,15 @@ export function DialogRejet({
   const [motif, setMotif] = useState('');
   const valide = motif.trim().length >= 10;
 
-  useEffect(() => { if (ouvert) setMotif(''); }, [ouvert]);
+  // Réinitialisation à l'ouverture — pattern documenté par React (« You Might
+  // Not Need an Effect » : ajustement du state pendant le rendu, comparé au
+  // rendu précédent) plutôt qu'un setState synchrone dans un useEffect
+  // (react-hooks/set-state-in-effect : rendus en cascade).
+  const [ouvertPrecedent, setOuvertPrecedent] = useState(ouvert);
+  if (ouvert !== ouvertPrecedent) {
+    setOuvertPrecedent(ouvert);
+    if (ouvert) setMotif('');
+  }
 
   return (
     <Dialog open={ouvert} onOpenChange={(o) => !o && onClose()}>
@@ -89,11 +97,20 @@ export function DialogRetour({
   const [chargement, setChargement] = useState(false);
   const valide = !!destinataireId && motif.trim().length >= 10;
 
+  // Réinitialisation à l'ouverture (et si la cible change dialogue ouvert) —
+  // même pattern « ajustement du state pendant le rendu » que DialogRejet.
+  const [etatPrecedent, setEtatPrecedent] = useState({ ouvert, cible });
+  if (ouvert !== etatPrecedent.ouvert || cible !== etatPrecedent.cible) {
+    setEtatPrecedent({ ouvert, cible });
+    if (ouvert) {
+      setDestinataireId('');
+      setMotif('');
+      setChargement(true);
+    }
+  }
+
   useEffect(() => {
     if (!ouvert) return;
-    setDestinataireId('');
-    setMotif('');
-    setChargement(true);
     // Annuaire par service cible : TECHNIQUE (gestionnaire de portefeuille),
     // SANTE (directeur médical) — la réorientation DCI accepte les deux
     // services (directeur médical OU gestionnaire de portefeuille).
@@ -270,10 +287,18 @@ export function DialogAffectationSante({
   const [utilisateurs, setUtilisateurs] = useState<UtilisateurAnnuaire[]>([]);
   const [chargement, setChargement] = useState(false);
 
+  // Réinitialisation à l'ouverture — même pattern que DialogRejet / DialogRetour.
+  const [ouvertPrecedent, setOuvertPrecedent] = useState(ouvert);
+  if (ouvert !== ouvertPrecedent) {
+    setOuvertPrecedent(ouvert);
+    if (ouvert) {
+      setMedecinId(SERVICE_SANTE);
+      setChargement(true);
+    }
+  }
+
   useEffect(() => {
     if (!ouvert) return;
-    setMedecinId(SERVICE_SANTE);
-    setChargement(true);
     fetch('/api/annuaire?role=SANTE')
       .then((r) => (r.ok ? r.json() : { utilisateurs: [] }))
       .then((d) => setUtilisateurs(Array.isArray(d.utilisateurs) ? d.utilisateurs : []))

@@ -69,7 +69,7 @@ export async function depensesReellesParSocieteMois(
       WHERE "montantPaye" IS NOT NULL
         AND "datePaiement" >= ${debutAnnee}
         AND "datePaiement" < ${finAnnee}
-      GROUP BY "societeId", 1`;
+      GROUP BY "societeId", date_trunc('month', "datePaiement")`;
   const parSociete = new Map<string, Map<number, number>>();
   for (const ligne of lignes) {
     const mois = ligne.mois.getUTCMonth();

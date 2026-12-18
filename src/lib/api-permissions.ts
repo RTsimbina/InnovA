@@ -588,6 +588,10 @@ export const API_PERMISSIONS: Record<
     // Niveaux EFFECTIFS de l'utilisateur connecté (filtre des menus côté
     // client) — rôles internes uniquement (les portails externes gardent
     // leur isolation par liaison serveur, hors matrice).
+    // only: la route n'exporte que GET — sans lui, une méthode non listée
+    // dans `methods` (ex. POST forcé) retombe sur la liste `roles` générale
+    // et serait acceptée par le pare-feu Edge (test d'intégration §13).
+    only: ['GET'],
     roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
     methods: {
       GET: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
