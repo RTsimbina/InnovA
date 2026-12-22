@@ -27,13 +27,14 @@ const CONTEXTES: Record<RoleType, AssistantContext> = {
 // ─── 1. Intégrité du catalogue ───────────────────────────────────────────────
 
 describe('Catalogue — intégrité', () => {
-  it('contient exactement 160 questions (8 rôles × 20)', () => {
-    expect(CATALOGUE).toHaveLength(160);
+  it('contient exactement 200 questions (10 rôles × 20)', () => {
+    expect(CATALOGUE).toHaveLength(200);
   });
 
-  it('propose exactement 20 questions pour chacun des 8 rôles', () => {
+  it('propose exactement 20 questions pour chacun des 10 rôles', () => {
     const roles: RoleType[] = [
-      'ADMINISTRATEUR', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE',
+      'ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE',
+      'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE',
       'PORTAIL_CLIENT', 'CONTACT_ENTREPRISE', 'PRESTATAIRE',
     ];
     for (const role of roles) {
@@ -43,9 +44,10 @@ describe('Catalogue — intégrité', () => {
 
   it('a des identifiants uniques et préfixés par rôle', () => {
     const ids = CATALOGUE.map((q) => q.id);
-    expect(new Set(ids).size).toBe(160);
+    expect(new Set(ids).size).toBe(200);
     const prefixes: Record<string, string> = {
-      ADMINISTRATEUR: 'ADMIN_', ACCUEIL: 'ACCUEIL_', TECHNIQUE: 'TECH_',
+      ADMINISTRATEUR: 'ADMIN_', DIRECTION_GENERALE: 'DG_',
+      RESPONSABLE_SERVICE: 'RS_', ACCUEIL: 'ACCUEIL_', TECHNIQUE: 'TECH_',
       COMPTABILITE: 'COMPTA_', SANTE: 'CONTROLE_', PORTAIL_CLIENT: 'ASSURE_',
       CONTACT_ENTREPRISE: 'ENTREPRISE_', PRESTATAIRE: 'PRESTATAIRE_',
     };

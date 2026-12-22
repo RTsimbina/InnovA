@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
 import { formatMontant, formatDate } from '../format';
 import type { AssistantResult, ResultColonne } from '@/lib/assistant/types';
 
-export function CarteResultat({ resultat }: { resultat: AssistantResult }) {
+export function CarteResultat({ resultat, liensAutorises = false }: { resultat: AssistantResult; liensAutorises?: boolean }) {
   return (
     <div className="bg-card border rounded-2xl rounded-bl-sm shadow-sm overflow-hidden w-full">
       <div className="px-4 py-2.5 border-b bg-muted/30 flex items-center justify-between gap-2">
@@ -25,7 +25,7 @@ export function CarteResultat({ resultat }: { resultat: AssistantResult }) {
         <Badge variant="outline" className="text-[9px] shrink-0">{resultat.type}</Badge>
       </div>
       <div className="p-4 space-y-3">
-        <CorpsResultat resultat={resultat} />
+        <CorpsResultat resultat={resultat} liensAutorises={liensAutorises} />
         <div className="space-y-1 pt-1">
           <p className="text-xs text-foreground/90">{resultat.synthese}</p>
           {resultat.periode && (
@@ -52,7 +52,7 @@ function IconeResultat({ type }: { type: string }) {
   }
 }
 
-function CorpsResultat({ resultat }: { resultat: AssistantResult }) {
+function CorpsResultat({ resultat, liensAutorises }: { resultat: AssistantResult; liensAutorises: boolean }) {
   switch (resultat.type) {
     case 'NOMBRE':
     case 'MONTANT':
@@ -81,7 +81,7 @@ function CorpsResultat({ resultat }: { resultat: AssistantResult }) {
       );
     case 'TABLEAU':
     case 'LISTE':
-      return <TableauResultat colonnes={resultat.colonnes ?? []} lignes={resultat.lignes ?? []} total={resultat.totalLignes ?? 0} />;
+      return <TableauResultat colonnes={resultat.colonnes ?? []} lignes={resultat.lignes ?? []} total={resultat.totalLignes ?? 0} liensAutorises={liensAutorises} />;
     case 'GRAPHIQUE':
       return <GraphiqueResultat serie={resultat.serie ?? []} nom={resultat.serieNom ?? ''} />;
     default:
@@ -89,7 +89,7 @@ function CorpsResultat({ resultat }: { resultat: AssistantResult }) {
   }
 }
 
-function TableauResultat({ colonnes, lignes, total }: { colonnes: ResultColonne[]; lignes: Record<string, string | number | null>[]; total: number }) {
+function TableauResultat({ colonnes, lignes, total, liensAutorises }: { colonnes: ResultColonne[]; lignes: Record<string, string | number | null>[]; total: number; liensAutorises: boolean }) {
   if (lignes.length === 0) {
     return <p className="text-xs text-muted-foreground">Aucune donnée correspondant aux critères sélectionnés.</p>;
   }
@@ -110,7 +110,19 @@ function TableauResultat({ colonnes, lignes, total }: { colonnes: ResultColonne[
             <tr key={i} className="border-t">
               {colonnes.map((c) => (
                 <td key={c.key} className={cn('px-2.5 py-1.5 whitespace-nowrap', c.type === 'montant' || c.type === 'nombre' ? 'text-right tabular-nums' : '')}>
-                  {cellule(l[c.key], c.type)}
+                  {c.key === 'numero' && liensAutorises && l[c.key] ? (
+                    // Lien vers le dossier dans la Table des Dossiers (recherche
+                    // préremplie via l'état d'URL) — rendu UNIQUEMENT pour les
+                    // rôles internes qui disposent de la vue (jamais en portail).
+                    <a
+                      href={`/?vue=dossiers&q=${encodeURIComponent(String(l[c.key]))}`}
+                      className="text-brand-600 dark:text-brand-400 hover:underline font-medium"
+                    >
+                      {cellule(l[c.key], c.type)}
+                    </a>
+                  ) : (
+                    cellule(l[c.key], c.type)
+                  )}
                 </td>
               ))}
             </tr>

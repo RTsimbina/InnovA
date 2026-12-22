@@ -41,3 +41,30 @@ export const PERIODE_PRESETS = [
   { id: 'ANNEE_DERNIERE', label: 'Année dernière' },
   { id: 'PERSONNALISEE', label: 'Personnalisée' },
 ];
+
+// ─── Suggestions intelligentes (type miroir côté client) ─────────────────────
+// Miroir de src/lib/assistant/suggestions.ts (SuggestionDef) — déclaré côté
+// client pour ne JAMAIS tirer le module serveur (db) dans le bundle navigateur.
+
+export type GroupeSuggestion = 'FAQ' | 'ACTIVITES' | 'ALERTES' | 'RAPPORTS';
+
+export interface SuggestionCarte {
+  questionId: string;
+  /** Libellé réel de la question (résolu côté serveur depuis le catalogue) */
+  question?: string;
+  groupe: GroupeSuggestion;
+  raison?: string;
+  urgence?: 'HAUTE' | 'MOYENNE';
+  params?: Record<string, string>;
+}
+
+export interface SuggestionsResponse {
+  role: string;
+  roleLabel: string;
+  nom: string;
+  genereLe: string;
+  faq: SuggestionCarte[];
+  activites: SuggestionCarte[];
+  alertes: SuggestionCarte[];
+  rapports: SuggestionCarte[];
+}
