@@ -14,8 +14,10 @@ import {
   RAPPROCHEMENT_CORRESPONDANCES,
   RAPPROCHEMENT_STATUTS,
   ROLES_DISPATCH_TECHNIQUE,
+  RESPONSABLES_ETAPE,
   dossierStatutLabel,
 } from '@/lib/statuts';
+import { refusPerimetreNominatif } from '@/lib/espace-travail';
 import { synchroniserEtapes, synchroniserEtapeControleMedical } from '@/lib/kpi-etapes';
 import { dossierUpdateSchema } from "@/lib/validation";
 import { parserHistorique, serialiserHistorique, validerEntreeHistorique } from '@/lib/historique-dossier';
@@ -36,28 +38,6 @@ const ROLES_PREUVE_PAIEMENT = ['ADMINISTRATEUR', 'COMPTABILITE'];
 const ROLES_EXCLUSION = ['ADMINISTRATEUR', 'SANTE'];
 /** Rôles autorisés à modifier le montant validé (décision médicale / finance). */
 const ROLES_MONTANT_VALIDE = ['ADMINISTRATEUR', 'SANTE', 'COMPTABILITE'];
-
-/**
- * Responsables de chaque ÉTAPE du circuit (audit 2026-12 §8 — verrouillage
- * transmetteur) : un rôle hors des responsables de l'étape courante ne peut
- * PAS modifier un dossier — ni transition, ni champ métier (contrôle côté
- * serveur, un appel API direct ne contourne pas l'interface). Après chaque
- * transmission le transmetteur SORT des responsables de l'étape suivante ;
- * les retours nommés (RETOURNE_*) et la réorientation DCI rétablissent les
- * droits du destinataire ; l'ADMINISTRATEUR reste en supervision partout.
- */
-const RESPONSABLES_ETAPE: Record<string, string[]> = {
-  RECU: ['ACCUEIL', 'ADMINISTRATEUR'],
-  EN_ANALYSE: ['SANTE', 'ADMINISTRATEUR'],
-  VALIDE: ['TECHNIQUE', 'RESPONSABLE_SERVICE', 'COMPTABILITE', 'ADMINISTRATEUR'],
-  RETOURNE_GESTIONNAIRE: ['TECHNIQUE', 'RESPONSABLE_SERVICE', 'ADMINISTRATEUR'],
-  RETOURNE_DIRECTEUR_MEDICAL: ['SANTE', 'ADMINISTRATEUR'],
-  TRANSMIS_DCI_COMPTA: ['SANTE', 'TECHNIQUE', 'RESPONSABLE_SERVICE', 'ADMINISTRATEUR'],
-  EN_COMPTABILITE: ['COMPTABILITE', 'ADMINISTRATEUR'],
-  EN_PAIEMENT: ['COMPTABILITE', 'ADMINISTRATEUR'],
-  PAYE: ['COMPTABILITE', 'ADMINISTRATEUR'],
-  REJETE: ['ADMINISTRATEUR'],
-};
 
 export async function PATCH(
   request: NextRequest,
@@ -305,18 +285,16 @@ export async function PATCH(
     // (ou le destinataire nommé d'un retour) : le collaborateur / le médecin
     // d'à côté ne peut pas traiter le dossier d'un autre, même si la matrice
     // de transitions lui donnerait le droit par statut. Serveur uniquement —
-    // un appel API direct ne contourne pas l'interface.
-    if (userRole === 'TECHNIQUE' && existing.techniqueAssigneeId && existing.techniqueAssigneeId !== userId) {
-      return NextResponse.json(
-        { erreur: "Ce dossier est assigné à un autre collaborateur du service Technique — il n'est pas dans votre périmètre de travail." },
-        { status: 403 }
-      );
-    }
-    if (userRole === 'SANTE' && existing.santeAssigneeId && existing.santeAssigneeId !== userId && existing.retourDestinataireId !== userId) {
-      return NextResponse.json(
-        { erreur: "Ce dossier est affecté à un autre médecin-conseil — il n'est pas dans votre périmètre de travail." },
-        { status: 403 }
-      );
+    // un appel API direct ne contourne pas l'interface. Garde extraite dans
+    // src/lib/espace-travail.ts (refusPerimetreNominatif) pour être testée —
+    // la LECTURE ne passe jamais ici (lecture globale des dossiers internes).
+    const refusNominatif = refusPerimetreNominatif(userRole ?? '', userId, {
+      techniqueAssigneeId: existing.techniqueAssigneeId,
+      santeAssigneeId: existing.santeAssigneeId,
+      retourDestinataireId: existing.retourDestinataireId,
+    });
+    if (refusNominatif) {
+      return NextResponse.json({ erreur: refusNominatif }, { status: 403 });
     }
 
     // ─── Audit 2026-12 §8 — verrou transmetteur GÉNÉRALISÉ ─────────────────
