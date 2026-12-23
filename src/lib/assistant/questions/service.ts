@@ -7,6 +7,7 @@ import {
 } from '../results';
 import { resolvePeriode } from '../periods';
 import { extrairePeriode } from '../context';
+import { tempsActifMs } from '@/lib/kpi-performance';
 
 // ─── Catalogue RESPONSABLE_SERVICE — 20 questions prédéfinies ────────────────
 // Périmètre : FORCÉ au service rattaché au compte (Utilisateur.serviceResponsable,
@@ -75,6 +76,89 @@ export async function perimetreDuContexte(ctx: AssistantContext): Promise<Perime
   });
   if (!moi?.actif || !moi.serviceResponsable) return null;
   return PERIMETRES[moi.serviceResponsable] ?? null;
+}
+
+// ─── Délai moyen HORS SUSPENSIONS (limitation C du rapport PR #26 §5.3) ─────
+
+/** Entrée pure : une étape et ses fenêtres de suspension horodatées. */
+export interface EtapeDelaiEntree {
+  dateAffectation: Date;
+  dateDebut?: Date | null;
+  dateFin?: Date | null;
+  suspensions: Array<{ suspenduA: Date; reprisA: Date | null; motif: string }>;
+}
+
+export interface DelaiAggregat {
+  /** Étapes effectivement mesurées (hors horodatages incohérents) */
+  nbEtapes: number;
+  /** Étapes encore ouvertes (dateFin null), arrêtées à finMesure */
+  nbOuvertes: number;
+  /** Étapes à horodatage incohérent (fin ≤ début) — exclues, jamais reconstruites */
+  nbIncoherentes: number;
+  /** Délai BRUT total moyen (jours, 2 décimales) */
+  brutMoyenJours: number | null;
+  /** Suspensions cumulées moyennes (jours, 2 décimales) */
+  suspMoyenJours: number | null;
+  /** Délai NET hors suspensions (jours, 2 décimales) */
+  netMoyenJours: number | null;
+}
+
+/**
+ * Délai moyen d'un service, brut et HORS SUSPENSIONS — règles identiques aux
+ * KPI officiels (kpi-performance.ts, source unique des durées) :
+ *   - début effectif = dateDebut (à défaut dateAffectation — « traitement
+ *     instantané », même repli documenté du moteur KPI) ;
+ *   - fin de mesure  = dateFin (à défaut la date du jour pour les étapes
+ *     encore ouvertes) ;
+ *   - temps actif    = tempsActifMs() du moteur — brut − Σ suspensions
+ *     intersectées, borné à ≥ 0 ; les suspensions ouvertes (reprisA null)
+ *     courent jusqu'à la fin de mesure.
+ *
+ * Les événements incohérents (fin ≤ début) sont COMPTEURS dans nbIncoherentes
+ * et exclus du calcul — l'historique n'est jamais reconstruit artificiellement.
+ */
+export function delaiServiceHorsSuspensions(etapes: EtapeDelaiEntree[], finMesure: Date): DelaiAggregat {
+  let nbIncoherentes = 0;
+  let nbOuvertes = 0;
+  const bruts: number[] = [];
+  const susp: number[] = [];
+  const nets: number[] = [];
+  for (const e of etapes) {
+    if (!e.dateFin) nbOuvertes += 1;
+    const debut = (e.dateDebut ?? e.dateAffectation).getTime();
+    const fin = Math.min((e.dateFin ?? finMesure).getTime(), finMesure.getTime());
+    if (fin < debut) {
+      // Historique incohérent : signalé et exclu — aucune reconstruction.
+      // (fin == début est une fermeture instantanée légitime : durée nulle.)
+      nbIncoherentes += 1;
+      continue;
+    }
+    const brut = fin - debut;
+    const net = tempsActifMs(
+      { dateAffectation: e.dateAffectation, dateDebut: e.dateDebut ?? null, dateFin: e.dateFin ?? null },
+      e.suspensions,
+      new Date(fin),
+    );
+    const s = Math.max(0, brut - net);
+    bruts.push(brut);
+    susp.push(s);
+    nets.push(brut - s);
+  }
+  // Moyennes en JOURS, 2 décimales — même convention d'unité que le moteur KPI
+  // (jours() = round2(ms / MS_JOUR), conversion unique en fin d'agrégation).
+  const moyenneJours = (arr: number[]) => {
+    if (arr.length === 0) return null;
+    const moyMs = arr.reduce((a, b) => a + b, 0) / arr.length;
+    return Math.round((moyMs / MS_JOUR) * 100) / 100;
+  };
+  return {
+    nbEtapes: bruts.length,
+    nbOuvertes,
+    nbIncoherentes,
+    brutMoyenJours: moyenneJours(bruts),
+    suspMoyenJours: moyenneJours(susp),
+    netMoyenJours: moyenneJours(nets),
+  };
 }
 
 /** Réponse explicite quand le compte n'est rattaché à aucun service connu. */
@@ -296,22 +380,53 @@ export const questionsService: QuestionDef[] = [
     categorie: 'Charge & performance',
     question: 'Quel est le délai moyen de traitement de mon service ?',
     params: [{ key: 'PERIODE', label: 'Période (sur fin d\'étape)' }],
-    presentation: 'NOMBRE',
-    note: 'Délai brut (fin d\'étape − affectation), hors périodes de suspension : valeur indicative.',
+    presentation: 'KPI',
+    note: 'Délai BRUT = fin − début effectif (dateDebut, sinon affectation). Délai NET = brut − suspensions horodatées (EtapeSuspension). Étapes encore ouvertes mesurées jusqu\'à la date du jour — règles identiques aux KPI Performance. Historiques incohérents exclus et signalés, jamais reconstruits.',
     async impl(ctx, params) {
       const p = await perimetreDuContexte(ctx);
       if (!p) return resultatSansService(T('Délai moyen du service'));
       const periode = resolvePeriode(extrairePeriode(params));
+      // Étapes TRAVAIL du service : fermées DANS la période, plus les étapes
+      // encore ouvertes prises dans la période — les ouvertes sont mesurées
+      // jusqu'à maintenant (règle des KPI officiels, fin de mesure = aujourd'hui).
       const etapes = await db.etapeTraitement.findMany({
-        where: { service: p.service, dateFin: { gte: periode.du, lte: periode.au }, type: 'TRAVAIL' },
-        select: { dateAffectation: true, dateFin: true },
+        where: {
+          service: p.service,
+          type: 'TRAVAIL',
+          OR: [
+            { dateFin: { gte: periode.du, lte: periode.au } },
+            { dateFin: null, dateAffectation: { lte: periode.au } },
+          ],
+        },
+        select: {
+          dateAffectation: true,
+          dateDebut: true,
+          dateFin: true,
+          suspensions: { select: { suspenduA: true, reprisA: true, motif: true } },
+        },
+        orderBy: { dateAffectation: 'desc' },
         take: 1000,
       });
       if (etapes.length === 0) return resultatVide(T('Délai moyen du service'), periode);
-      const jours = etapes.map((e) => (e.dateFin!.getTime() - e.dateAffectation.getTime()) / MS_JOUR);
-      const moyen = Math.round((jours.reduce((s, j) => s + j, 0) / jours.length) * 10) / 10;
-      return resultatNombre(T(`Délai moyen de traitement — service ${p.service}`), moyen,
-        `${String(moyen).replace('.', ',')} jour(s) en moyenne sur ${fmtNb(etapes.length)} étape(s) terminée(s) — ${periode.label.toLowerCase()} (hors suspensions).`, periode, 'jours');
+      const agg = delaiServiceHorsSuspensions(etapes, new Date());
+      if (agg.nbEtapes === 0) return resultatVide(T('Délai moyen du service'), periode);
+      const enJours = (v: number | null) =>
+        v === null ? '—' : `${v.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} jour(s)`;
+      return resultatKpi(
+        T(`Délai moyen de traitement — service ${p.service}`),
+        [
+          { label: 'Délai brut total moyen (jours)', valeur: agg.brutMoyenJours ?? 0, type: 'nombre' },
+          { label: 'Suspensions cumulées moyennes (jours)', valeur: agg.suspMoyenJours ?? 0, type: 'nombre' },
+          { label: 'Délai net hors suspensions (jours)', valeur: agg.netMoyenJours ?? 0, type: 'nombre' },
+          { label: 'Étapes mesurées', valeur: agg.nbEtapes, type: 'nombre' },
+          { label: 'Dont encore ouvertes (arrêtées à ce jour)', valeur: agg.nbOuvertes, type: 'nombre' },
+        ],
+        `Brut : ${enJours(agg.brutMoyenJours)} — suspensions horodatées : ${enJours(agg.suspMoyenJours)} — net imputable au traitement : ${enJours(agg.netMoyenJours)}, sur ${fmtNb(agg.nbEtapes)} étape(s) (${fmtNb(agg.nbOuvertes)} en cours) — ${periode.label.toLowerCase()}.` +
+        (agg.nbIncoherentes > 0
+          ? ` ${fmtNb(agg.nbIncoherentes)} étape(s) à horodatage incohérent exclue(s) du calcul et signalée(s) — aucun historique reconstruit.`
+          : ''),
+        periode
+      );
     },
   },
   {
