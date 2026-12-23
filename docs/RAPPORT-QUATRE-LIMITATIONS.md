@@ -392,3 +392,18 @@ fonctionnalités s'appuient sur les modèles existants `EtapeSuspension`,
   conventions respectées (catalogue 20 × 10 conservé, fonctions pures
   exportées et testées, module pur sans dépendance navigateur) ✅
 - PR #26 non fusionnée automatiquement ✅
+
+## État final des PR (vérifié via API GitHub le 23/12)
+
+| PR | Branche | Base | État | Head |
+|---|---|---|---|---|
+| **#26** (Assistant IA) | `fix/assistant-ia-vue` | `main` | **ouverte, non fusionnée, clean, CI 3/3 verte — INTACTE** | `e374c3c` (inchangé) |
+| **#27** (4 limitations) | `feat/quatre-limitations` | `fix/assistant-ia-vue` | ouverte, non fusionnée, clean | `a848649` |
+
+Chaîne de fusion proposée : `#26 → main`, puis `#27` (retargeter sur `main` ou
+fusionner après #26 — décision réservée au responsable du projet). Note : le
+workflow `ci.yml` ne se déclenche que sur `main` (push/PR ciblant main) — la
+PR #27, empilée sur une branche de fonctionnalité, ne lance pas la CI Actions
+par conception du dépôt ; la validation de référence est donc la chaîne locale
+complète exécutée le 23/12 (vitest 1779 PASS / 0 échec, tsc/eslint 0 erreur,
+build production, E2E API 30/30 + 42/42, E2E navigateur 39/39).
