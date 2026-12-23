@@ -194,18 +194,56 @@ celui des routes de traitement).
   durée nulle légitime ;
 - périmètre inchangé (service relu en base) ; lecture seule.
 
-### 2.4 Limitation D — mobile vérifié portail par portail (aucun défaut bloquant trouvé)
+### 2.4 Limitation D — mobile vérifié portail par portail
 
 Vérification navigateur réelle des 3 portails + page de connexion, à
-320 / 375 / 390 / 768 / 1280 px : **0 débordement horizontal** partout
-(mesure JS `scrollWidth − clientWidth` sur la page ; les seuls éléments
-débordants sont dans des conteneurs `overflow-x: auto` — onglets et
-tableaux, pattern légitime). Contrôles fonctionnels : connexion, tableau de
-bord, onglets, tableaux et listes, filtres et recherches (filtre de statut
-prestataire appliqué → 2 factures « Réglée »), fiches détaillées, exports
-CSV/PDF présents côté assuré/entreprise, région notifications présente,
-assistant IA sur chaque portail, aucune erreur console. **Aucune correction
-CSS n'a été nécessaire** — aucune régression liée aux permissions constatée.
+320 / 375 / 390 / 768 / 1280 px (mesure JS `scrollWidth − clientWidth` sur
+la page ; les seuls éléments débordants dans des conteneurs
+`overflow-x: auto` — onglets et tableaux — sont un pattern légitime).
+Contrôles fonctionnels : connexion, tableau de bord, onglets, tableaux et
+listes, filtres et recherches (filtre de statut prestataire appliqué →
+2 factures « Réglée »), fiches détaillées, exports CSV/PDF présents côté
+assuré/entreprise, région notifications présente, assistant IA sur chaque
+portail, aucune erreur console.
+
+**Anomalie trouvée et corrigée lors de la vérification croisée** (§2.6) : à
+320 px sur le portail Entreprise, la rangée de pagination
+(`BarrePagination`, `portail-commun.tsx` — boutons « Précédente/Suivante »
+`whitespace-nowrap`, ≈ 340 px) débordait de 10 px
+(`scrollWidth` 330 vs 320), reproductible en chargement à froid — le cas
+était absent du premier audit car la pagination n'était pas rendue dans les
+scénarios mesurés. Correction : `flex-wrap` sur la rangée ; re-vérification
+complète **0 débordement** sur les 3 portails, TOUS les onglets à 320 px et
+les 6 résolutions en charge froide (320/375/390/**430**/768/1280).
+
+### 2.6 Vérifications croisées post-commit (23/12, session de validation)
+
+Une session indépendante a revalidé l'ensemble du commit sur l'état combiné
+et apporté les compléments suivants :
+
+1. **Anomalie D réelle trouvée et corrigée** (cf. §2.4) : débordement de
+   10 px à 320 px — pagination Entreprise — corrigé (`flex-wrap`) puis
+   re-vérifié sur les 3 portails.
+2. **Script de contrôles croisés API** `scripts/e2e-portails-verifications.mjs`
+   (41 vérifications) : isolation des 3 portails, falsification de
+   paramètres (`?query=` d'un dossier tiers), gardes 403 sur 6 routes
+   (POST /api/portail, POST/GET /api/dossiers, PATCH /api/dossiers/[id],
+   /api/portail-prestataire, /api/portail-client en rôle prestataire),
+   exécution DG_PLAFONDS_VUE/DG_PLAFONDS_TENSION et RS_DELAI_MOYEN avec
+   **attendu recalculé depuis la base** (brut 4,33 j − susp 1,02 j = net
+   3,31 j — identique à l'API) — **41/41 PASS, deux exécutions**.
+3. **Script navigateur reproductible** `scripts/e2e-mobile-portails.sh`
+   (39 vérifications : 3 logins UI, 15 onglets à 320 px, 18 mesures de
+   viewport en charge froide, captures 320/375/1280 par portail) —
+   **39/39 PASS** ; isolation vérifiée aussi dans l'UI (recherche d'un
+   dossier tiers → « Aucun dossier trouvé. »).
+4. **Seed de recette complémentaire** `scripts/seed-limitations-recette.mjs`
+   (idempotent, gardé anti-production) : liaisons CONTACT_ENTREPRISE →
+   sociétés démo, factures FACT-LIM, 6 étapes TECHNIQUE couvrant les cas de
+   suspension (aucune / une / deux / ouverte / incohérente / étape ouverte),
+   dossiers de tension DEMO-LIM (82,5 % consommé, 120 % prévision).
+5. Suite complète re-exécutée sur l'état combiné : vitest **1779 PASS, 36 skipped (1815),
+   0 échec**, `tsc --noEmit` 0 erreur, ESLint 0 erreur, build production OK.
 
 ---
 
@@ -214,9 +252,9 @@ CSS n'a été nécessaire** — aucune régression liée aux permissions constat
 | Limitation | Audit | Correction | Tests | Résultat |
 |---|---|---|---|---|
 | **Portails externes E2E** | Cause racine confirmée : 0 compte externe en recette ; mécanismes d'auth + isolation audités ; `/api/portail` réservée ADMIN (garde 403) | Comptes + données de recette dédiés (seed-demo officiel + générateur + `preparer-donnees-portails.ts`) ; script E2E reproductible `scripts/e2e-portails.mjs` | **E2E API : 30/30 PASS** ; parcours navigateur réels 3 portails (connexion, onglets, données, assistant, isolation, 403) ; captures | **Corrigée et vérifiée** (isolation démontrée dans les parcours réels) |
-| **DG Plafonds** | Règles BIZ-2/A-05 auditées (fenêtre, statuts consommateurs, chaîne de montants, 3 plafonds) ; ancien indicateur = estimation simple | `DG_PLAFONDS_TENSION` réécrite : vision consolidée par société — réel / engagé / solde / taux / **prévision** / **risque** + compte bénéficiaires ≥ 80 % | 11 tests unitaires nouveaux (règles de fiabilité toutes vérifiées) ; exécution réelle en recette via assistant DG (tableau rendu, montants Ar) ; suite complète 1815 PASS | **Corrigée et vérifiée** (prévision = annualisation du réel ; limitation « contrôle exact par acte » documentée) |
+| **DG Plafonds** | Règles BIZ-2/A-05 auditées (fenêtre, statuts consommateurs, chaîne de montants, 3 plafonds) ; ancien indicateur = estimation simple | `DG_PLAFONDS_TENSION` réécrite : vision consolidée par société — réel / engagé / solde / taux / **prévision** / **risque** + compte bénéficiaires ≥ 80 % | 11 tests unitaires nouveaux (règles de fiabilité toutes vérifiées) ; exécution réelle en recette via assistant DG (tableau rendu, montants Ar) ; suite complète 1779 PASS / 0 échec (36 skipped) | **Corrigée et vérifiée** (prévision = annualisation du réel ; limitation « contrôle exact par acte » documentée) |
 | **Délai RS hors suspensions** | Modèle `EtapeSuspension` + règle canonique `tempsActifMs` (KPI officiels) audités ; ancien calcul = brut seulement | `RS_DELAI_MOYEN` réécrite : brut / suspensions cumulées / **net hors suspensions** (jours) ; ouvertes → date du jour ; incohérents exclus + signalés | 12 tests unitaires nouveaux (12 cas du cahier des charges) ; exécution réelle en recette sur 2 241 étapes + 7 suspensions DEMO | **Corrigée et vérifiée** |
-| **Téléphone mobile réactif** | Patterns responsive audités ; vérif. PR #26 limitée au mécanisme commun | Aucune correction requise (0 défaut bloquant trouvé) | 3 portails × 5 résolutions (320/375/390/768/1280) : **0 débordement** ; filtres, onglets, exports, assistant utilisables ; captures | **Vérifiée — conforme** (expérience cohérente, aucune perte de sécurité) |
+| **Téléphone mobile réactif** | Patterns responsive audités ; vérif. PR #26 limitée au mécanisme commun | **1 anomalie corrigée** : débordement de 10 px à 320 px (rangée de pagination `BarrePagination` sans `flex-wrap`, portails Assuré/Entreprise partagés) | 3 portails × 6 résolutions (320/375/390/430/768/1280) en charge froide + **tous les onglets à 320 px** : **0 débordement** après correctif (39/39 navigateur) ; filtres, onglets, exports, assistant utilisables ; captures | **Corrigée et vérifiée** (expérience cohérente, aucune perte de sécurité) |
 
 ---
 
@@ -224,7 +262,7 @@ CSS n'a été nécessaire** — aucune régression liée aux permissions constat
 
 | Catégorie | Test | Résultat |
 |---|---|---|
-| Non-régression | Suite Vitest complète | **1815 PASS / 1815** (141 fichiers, 0 échec) — inclut les 23 nouveaux tests |
+| Non-régression | Suite Vitest complète | **1779 PASS / 0 échec** (141 fichiers, 36 skipped — 1815 au total) — inclut les 23 nouveaux tests |
 | Unitaires (nouveau) | `service-delai.test.ts` — 12 cas (aucune suspension, une, multiples successives, suspension ouverte, hors fenêtre, dossier en cours, historique incomplet, incohérent exclu, instantané, moyennes, vide) | **12/12 PASS** |
 | Unitaires (nouveau) | `direction-plafonds.test.ts` — 11 cas (plafond cumulé, réel seul, réel+engagé sans double comptage, cap dédié, dépassement prévu, tension, à suivre, fenêtre écoulée, début de fenêtre, plafond nul, solde négatif) | **11/11 PASS** |
 | Intégrité catalogue | `assistant.test.ts` — 200 questions / 10 rôles | **PASS** |
