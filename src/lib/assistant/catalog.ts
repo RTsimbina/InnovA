@@ -1,5 +1,7 @@
 import type { QuestionDef, RoleType } from './types';
 import { questionsAdministrateur } from './questions/administrateur';
+import { questionsDirection } from './questions/direction';
+import { questionsService } from './questions/service';
 import { questionsAccueil } from './questions/accueil';
 import { questionsTechnique } from './questions/technique';
 import { questionsComptabilite } from './questions/comptabilite';
@@ -9,11 +11,13 @@ import { questionsEntreprise } from './questions/entreprise';
 import { questionsPrestataire } from './questions/prestataire';
 
 // ─── Catalogue central de l'assistant ────────────────────────────────────────
-// 8 rôles × 20 questions = 160 questions prédéfinies.
+// 10 rôles × 20 questions = 200 questions prédéfinies.
 // Chaque question appartient à UN rôle et déclenche UNE requête prédéfinie.
 
 export const CATALOGUE: QuestionDef[] = [
   ...questionsAdministrateur,
+  ...questionsDirection,
+  ...questionsService,
   ...questionsAccueil,
   ...questionsTechnique,
   ...questionsComptabilite,

@@ -16,9 +16,11 @@ interface AssistantConversationProps {
   messages: Message[];
   enCours: boolean;
   finRef: RefObject<HTMLDivElement | null>;
+  /** Liens vers la Table des Dossiers : rôle interne uniquement (jamais portail). */
+  liensAutorises?: boolean;
 }
 
-export default function AssistantConversation({ messages, enCours, finRef }: AssistantConversationProps) {
+export default function AssistantConversation({ messages, enCours, finRef, liensAutorises = false }: AssistantConversationProps) {
   return (
     <ScrollArea className="flex-1 min-h-0">
       <div className="p-4 space-y-4 max-w-4xl mx-auto">
@@ -45,7 +47,7 @@ export default function AssistantConversation({ messages, enCours, finRef }: Ass
                     {m.erreur}
                   </div>
                 ) : m.resultat ? (
-                  <CarteResultat resultat={m.resultat} />
+                  <CarteResultat resultat={m.resultat} liensAutorises={liensAutorises} />
                 ) : (
                   <div className="bg-muted text-sm px-4 py-2.5 rounded-2xl rounded-bl-sm">
                     {m.texte}
