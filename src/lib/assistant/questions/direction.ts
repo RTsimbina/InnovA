@@ -25,6 +25,74 @@ const SEUILS_RETARD: Record<string, number> = {
   EN_PAIEMENT: 5,
 };
 
+// ─── Indicateur DG plafonds — calcul pur par société (limitation B) ──────────
+
+export interface SocietePlafondsEntree {
+  nom: string;
+  /** Cap individuel EFFECTIF : valeur dédiée de la société ou défaut général. */
+  cap: number;
+  /** Bénéficiaires actifs (assuré principal + ayants droit — chacun son plafond). */
+  beneficiaires: number;
+}
+
+export interface LignePlafonds {
+  nom: string;
+  beneficiaires: number;
+  /** Plafond cumulé = cap individuel × bénéficiaires actifs */
+  plafond: number;
+  /** Consommé RÉEL : dossiers PAYÉS de la fenêtre (chaîne canonique A-05) */
+  reel: number;
+  /** Engagé : dossiers en circuit consommateur non payés de la fenêtre */
+  engage: number;
+  /** Solde = plafond − (réel + engagé) ; négatif = plafond déjà dépassé */
+  solde: number;
+  /** Taux de consommation en % (plafond > 0, sinon 0) */
+  tauxPct: number;
+  /** Prévision de consommation à la fin de la fenêtre (annualisation du rythme
+   *  réel observé ; fenêtre écoulée = consommation constatée ; jamais de
+   *  donnée historique inventée) */
+  prevision: number;
+  /** DÉPASSEMENT PRÉVU / TENSION (≥ 80 %) / À SUIVRE (≥ 70 %, même seuil que
+   *  les alertes du moteur plafond-check) / OK */
+  risque: 'DÉPASSEMENT PRÉVU' | 'TENSION' | 'À SUIVRE' | 'OK';
+}
+
+/**
+ * Ligne de consolidation des plafonds d'une société — FONCTION PURE.
+ * Règles : plafond cumulé = cap individuel effectif × bénéficiaires actifs ;
+ * consommation réelle vs engagée séparées (un dossier simplement reçu ne
+ * compte pas — A-05) ; prévision = extrapolation linéaire du rythme observé
+ * sur la fenêtre BIZ-2 ; seuils de risque alignés sur plafond-check (70 %).
+ */
+export function calculerLignePlafonds(
+  soc: SocietePlafondsEntree,
+  reel: number,
+  engage: number,
+  fenetre: { debut: Date; fin: Date },
+  maintenant: Date,
+): LignePlafonds {
+  const plafond = Math.max(0, soc.cap * Math.max(0, soc.beneficiaires));
+  const consomme = reel + engage;
+  const solde = plafond - consomme;
+  const tauxPct = plafond > 0 ? Math.round((consomme / plafond) * 1000) / 10 : 0;
+  const dureeTotale = fenetre.fin.getTime() - fenetre.debut.getTime();
+  const ecoule = Math.max(0, maintenant.getTime() - fenetre.debut.getTime());
+  let prevision: number;
+  if (ecoule <= 0 || consomme <= 0) {
+    prevision = consomme; // rien d'observable → pas d'extrapolation
+  } else if (ecoule >= dureeTotale) {
+    prevision = consomme; // fenêtre écoulée : prévision = constaté
+  } else {
+    prevision = (consomme / ecoule) * dureeTotale;
+  }
+  const risque: LignePlafonds['risque'] =
+    plafond > 0 && prevision >= plafond ? 'DÉPASSEMENT PRÉVU'
+      : plafond > 0 && tauxPct >= 80 ? 'TENSION'
+        : plafond > 0 && tauxPct >= 70 ? 'À SUIVRE'
+          : 'OK';
+  return { nom: soc.nom, beneficiaires: soc.beneficiaires, plafond, reel, engage, solde, tauxPct, prevision, risque };
+}
+
 export const questionsDirection: QuestionDef[] = [
   // ─── Vue d'ensemble ─────────────────────────────────────────────────────────
   {
@@ -499,49 +567,103 @@ export const questionsDirection: QuestionDef[] = [
     id: 'DG_PLAFONDS_TENSION',
     role: 'DIRECTION_GENERALE',
     categorie: 'Référentiels & plafonds',
-    question: 'Quels assurés approchent de leur plafond annuel ?',
+    question: 'Quels contrats et bénéficiaires risquent de dépasser leur plafond annuel ?',
     params: [],
-    presentation: 'LISTE',
-    note: 'Consommation estimée = montants validés/payés de l\'année civile (statuts consommateurs), comparée au plafond individuel (société ou défaut 3 500 000 Ar). Estimation indicative, différente du contrôle exact par acte.',
+    presentation: 'TABLEAU',
+    note: 'Vision consolidée des plafonds individuels (limitation B — PR #26 §5.2). Fenêtre annuelle BIZ-2 (année de réception) ; statuts consommateurs A-05 (source unique plafond-check.ts). Consommé RÉEL = dossiers PAYÉS ; ENGAGÉ = dossiers en circuit consommateur (montants de la chaîne canonique montantPaye → montantValide → montantEligible → montantReclame) ; un dossier simplement reçu ne compte PAS. Prévision = annualisation du rythme réel observé (aucune donnée inventée). Estimation indicative : le contrôle exact par acte (min des deux reliquats) reste celui des routes de traitement.',
     async impl() {
       const fenetre = fenetreAnnuelle(new Date());
+      const maintenant = new Date();
       const statuts = Prisma.join(STATUTS_CONSOMMATION.map((s) => Prisma.sql`${s}`), ', ');
-      const rows: { assureId: string; nom: unknown; prenom: unknown; matricule: unknown; societe: unknown; consomme: unknown; plafond: unknown }[] = await db.$queryRaw`
-        SELECT a."id" AS "assureId", a."nom", a."prenom", a."matricule", s."nom" AS societe,
-               COALESCE(SUM(COALESCE(d."montantPaye", d."montantValide")), 0) AS consomme,
-               COALESCE(s."plafondIndividuelAnnuel", ${PLAFOND_INDIVIDUEL_ANNUEL.toString()}) AS plafond
-        FROM "Dossier" d
-        JOIN "Assure" a ON a."id" = d."assureId"
-        LEFT JOIN "Societe" s ON s."id" = a."societeId"
-        WHERE d."dateReception" >= ${fenetre.debut} AND d."dateReception" <= ${fenetre.fin}
-          AND d."statut" IN (${statuts}) AND d."assureId" IS NOT NULL
-        GROUP BY a."id", a."nom", a."prenom", a."matricule", s."nom", s."plafondIndividuelAnnuel"
+      // 1. Sociétés actives avec contrat ACTIF : cap individuel + bénéficiaires actifs
+      //    (chaque bénéficiaire — assuré principal ou ayant droit — consomme son
+      //    PROPRE plafond annuel, audit §12).
+      const societes: { id: string; nom: unknown; plafondIndividuelAnnuel: unknown; beneficiaires: unknown }[] = await db.$queryRaw`
+        SELECT s."id", s."nom", s."plafondIndividuelAnnuel",
+               (SELECT COUNT(*) FROM "Assure" a WHERE a."societeId" = s."id" AND a."actif" = true) AS beneficiaires
+        FROM "Societe" s
+        WHERE s."actif" = true
+          AND EXISTS (SELECT 1 FROM "Contrat" c WHERE c."societeId" = s."id" AND c."statut" = 'ACTIF')
+        ORDER BY s."nom"
         LIMIT 500
       `;
-      const enTension = rows
-        .map((r) => ({ ...r, consomme: enNombre(r.consomme), plafond: enNombre(r.plafond) }))
-        .filter((r) => r.plafond > 0 && r.consomme / r.plafond >= 0.8)
-        .sort((a, b) => b.consomme / b.plafond - a.consomme / a.plafond)
-        .slice(0, LIMITE_LISTE);
-      if (enTension.length === 0) return resultatVide(T('Assurés proches du plafond annuel'));
-      return resultatListe(
-        T('Assurés proches du plafond annuel (≥ 80 %)'),
+      if (societes.length === 0) return resultatVide(T('Consolidation des plafonds annuels'));
+      // 2. Consommation par société — décomposition RÉEL (payés) / ENGAGÉ (en
+      //    circuit consommateur), montants de la chaîne canonique A-05.
+      const conso: { societeId: string; reel: unknown; engage: unknown }[] = await db.$queryRaw`
+        SELECT d."societeId",
+               COALESCE(SUM(CASE WHEN d."statut" = 'PAYE'
+                 THEN COALESCE(d."montantPaye", d."montantValide", d."montantEligible", d."montantReclame", 0) ELSE 0 END), 0) AS reel,
+               COALESCE(SUM(CASE WHEN d."statut" <> 'PAYE'
+                 THEN COALESCE(d."montantPaye", d."montantValide", d."montantEligible", d."montantReclame", 0) ELSE 0 END), 0) AS engage
+        FROM "Dossier" d
+        WHERE d."dateReception" >= ${fenetre.debut} AND d."dateReception" <= ${fenetre.fin}
+          AND d."statut" IN (${statuts})
+        GROUP BY d."societeId"
+      `;
+      const consoParSociete = new Map(conso.map((c) => [c.societeId, { reel: enNombre(c.reel), engage: enNombre(c.engage) }]));
+      // 3. Bénéficiaires individuels à ≥ 80 % de leur plafond (compte exact, borné par SQL).
+      const capDefaut = PLAFOND_INDIVIDUEL_ANNUEL.toString();
+      const tensionRows: { nb: unknown }[] = await db.$queryRaw`
+        SELECT COUNT(*) AS nb FROM (
+          SELECT a."id"
+          FROM "Dossier" d
+          JOIN "Assure" a ON a."id" = d."assureId" AND a."actif" = true
+          LEFT JOIN "Societe" s ON s."id" = a."societeId"
+          WHERE d."dateReception" >= ${fenetre.debut} AND d."dateReception" <= ${fenetre.fin}
+            AND d."statut" IN (${statuts})
+          GROUP BY a."id", s."plafondIndividuelAnnuel"
+          HAVING COALESCE(SUM(COALESCE(d."montantPaye", d."montantValide", d."montantEligible", d."montantReclame", 0)), 0)
+                 >= 0.8 * COALESCE(s."plafondIndividuelAnnuel", ${capDefaut}::numeric)
+        ) t
+      `;
+      const nbBeneficiairesTension = enNombre(tensionRows[0]?.nb) ?? 0;
+      // 4. Lignes par société (calcul pur testable : calculerLignePlafonds)
+      const lignes = societes
+        .map((s) => {
+          const c = consoParSociete.get(s.id) ?? { reel: 0, engage: 0 };
+          return calculerLignePlafonds(
+            {
+              nom: String(s.nom ?? '—'),
+              cap: s.plafondIndividuelAnnuel != null ? enNombre(s.plafondIndividuelAnnuel) : enNombre(PLAFOND_INDIVIDUEL_ANNUEL),
+              beneficiaires: enNombre(s.beneficiaires) ?? 0,
+            },
+            c.reel,
+            c.engage,
+            fenetre,
+            maintenant,
+          );
+        })
+        .sort((a, b) => b.tauxPct - a.tauxPct);
+      const aRisque = lignes.filter((l) => l.risque === 'DÉPASSEMENT PRÉVU' || l.risque === 'TENSION').length;
+      const affichees = lignes.slice(0, LIMITE_LISTE);
+      return resultatTableau(
+        T(`Consommation des plafonds par société — année ${fenetre.annee}`),
         [
-          { key: 'assure', label: 'Assuré', type: 'texte' },
-          { key: 'societe', label: 'Société', type: 'texte' },
-          { key: 'consomme', label: 'Consommé (estimé)', type: 'montant' },
-          { key: 'plafond', label: 'Plafond annuel', type: 'montant' },
-          { key: 'taux', label: 'Utilisation (%)', type: 'nombre' },
+          { key: 'societe', label: 'Société (contrat)', type: 'texte' },
+          { key: 'beneficiaires', label: 'Bénéficiaires actifs', type: 'nombre' },
+          { key: 'plafond', label: 'Plafond cumulé', type: 'montant' },
+          { key: 'reel', label: 'Consommé réel (payés)', type: 'montant' },
+          { key: 'engage', label: 'Engagé en circuit', type: 'montant' },
+          { key: 'solde', label: 'Solde disponible', type: 'montant' },
+          { key: 'taux', label: 'Taux (%)', type: 'nombre' },
+          { key: 'prevision', label: 'Prévision fin de période', type: 'montant' },
+          { key: 'risque', label: 'Risque', type: 'texte' },
         ],
-        enTension.map((r) => ({
-          assure: [r.nom, r.prenom].filter(Boolean).join(' ') || (r.matricule as string) || '—',
-          societe: (r.societe as string) ?? '—',
-          consomme: round2(r.consomme),
-          plafond: round2(r.plafond),
-          taux: Math.round((r.consomme / r.plafond) * 100),
+        affichees.map((l) => ({
+          societe: l.nom,
+          beneficiaires: l.beneficiaires,
+          plafond: round2(l.plafond),
+          reel: round2(l.reel),
+          engage: round2(l.engage),
+          solde: round2(l.solde),
+          taux: l.tauxPct,
+          prevision: round2(l.prevision),
+          risque: l.risque,
         })),
-        enTension.length,
-        `${enTension.length} assuré(s) à 80 % ou plus de leur plafond annuel (consommation estimée sur l'année ${fenetre.annee}).`
+        lignes.length,
+        `${lignes.length} société(s) sous contrat actif — ${aRisque} en tension (≥ 80 % ou dépassement prévu), ${fmtNb(nbBeneficiairesTension)} bénéficiaire(s) individuel(s) à 80 % ou plus de leur plafond. Réel = payés ; engagé = dossiers en circuit consommateur (un dossier simplement reçu ne compte pas) ; prévision = annualisation du rythme observé de l'année ${fenetre.annee} — aucune donnée historique inventée.`,
+        null,
       );
     },
   },

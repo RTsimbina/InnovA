@@ -145,7 +145,9 @@ export function BarrePagination({
           ))}
         </select>
       </div>
-      <div className='flex items-center gap-1'>
+      {/* flex-wrap : à ≤ 320 px la rangée (≈ 340 px avec Précédente/Suivante)
+          sinon déborde horizontalement — les boutons passent à la ligne. */}
+      <div className='flex flex-wrap items-center gap-1'>
         <Button
           variant='outline' size='sm' className='h-7 px-2 text-xs'
           disabled={!pagination.hasPrev} onClick={() => changerPage(pagination.page - 1)}

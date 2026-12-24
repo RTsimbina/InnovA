@@ -491,7 +491,7 @@ function phaseDossiers(offsets) {
   const ARR_GRS_TEC = `ARRAY[${GRS_TECHNIQUE.map(q).join(',')}]`;
   const ARR_GRS_CMP = `ARRAY[${GRS_COMPTA.map(q).join(',')}]`;
   const ARR_GRS_CM = `ARRAY[${GRS_CM.map(q).join(',')}]`;
-  const ARR_USR_ACC = `ARRAY[${UTIL_ACCUEIL.map((e) => q(UTIL_ID(e))).join(',')}]`;
+  const ARR_USR_ACC = `ARRAY[${UTIL_ACCUEIL.map((e) => `(SELECT id FROM "Utilisateur" WHERE email = ${q(e)})`).join(',')}]`;
   const { typeExpr, parentExpr } = sqlPickExpr('');
   for (const a of ANNEES) {
     const y = a.annee;
@@ -763,10 +763,10 @@ FROM calc c WHERE d.id = c.id AND d."montantValide" IS DISTINCT FROM c.mv2;`.rep
 
 // ─── Phase 7 : étapes KPI — 1 ligne TRAVAIL par service traversé ─────────────
 function phaseEtapes() {
-  const ARR_USR_ACC = `ARRAY[${UTIL_ACCUEIL.map((e) => q(UTIL_ID(e))).join(',')}]`;
-  const ARR_USR_TEC = `ARRAY[${UTIL_TECHNIQUE.map((e) => q(UTIL_ID(e))).join(',')}]`;
-  const ARR_USR_CMP = `ARRAY[${UTIL_COMPTA.map((e) => q(UTIL_ID(e))).join(',')}]`;
-  const ARR_USR_SANTE = `ARRAY[${UTIL_SANTE.map((e) => q(UTIL_ID(e))).join(',')}]`;
+  const ARR_USR_ACC = `ARRAY[${UTIL_ACCUEIL.map((e) => `(SELECT id FROM "Utilisateur" WHERE email = ${q(e)})`).join(',')}]`;
+  const ARR_USR_TEC = `ARRAY[${UTIL_TECHNIQUE.map((e) => `(SELECT id FROM "Utilisateur" WHERE email = ${q(e)})`).join(',')}]`;
+  const ARR_USR_CMP = `ARRAY[${UTIL_COMPTA.map((e) => `(SELECT id FROM "Utilisateur" WHERE email = ${q(e)})`).join(',')}]`;
+  const ARR_USR_SANTE = `ARRAY[${UTIL_SANTE.map((e) => `(SELECT id FROM "Utilisateur" WHERE email = ${q(e)})`).join(',')}]`;
   const ARR_GRS_ACC = `ARRAY[${GRS_ACCUEIL.map(q).join(',')}]`;
   const ARR_GRS_TEC = `ARRAY[${GRS_TECHNIQUE.map(q).join(',')}]`;
   const ARR_GRS_CMP = `ARRAY[${GRS_COMPTA.map(q).join(',')}]`;
@@ -912,10 +912,22 @@ WHERE EXISTS (SELECT 1 FROM "Societe" LIMIT 1);`);
 }
 
 // ─── Exécution ───────────────────────────────────────────────────────────────
-function requete(sql) {
+// Connexion psql : valeurs par défaut historiques (cluster dédié 5544),
+// surchargeables par environnement pour viser une autre instance de recette
+// (ex : PGHOST=127.0.0.1 PGPORT=5433 PGUSER=postgres PGDATABASE=suivi_recette).
+function connArgs(extra = []) {
   const url = process.env.DATABASE_URL;
   if (!url) { console.error('DATABASE_URL requise'); process.exit(1); }
-  const out = execFileSync(PG_BIN, ['-h', '127.0.0.1', '-p', '5544', '-U', 'recette', '-d', 'suivisante_recette', '-At', '-c', sql], { encoding: 'utf8' });
+  return [
+    '-h', process.env.PGHOST ?? '127.0.0.1',
+    '-p', process.env.PGPORT ?? '5544',
+    '-U', process.env.PGUSER ?? 'recette',
+    '-d', process.env.PGDATABASE ?? 'suivisante_recette',
+    ...extra,
+  ];
+}
+function requete(sql) {
+  const out = execFileSync(PG_BIN, [...connArgs(['-At', '-c', sql])], { encoding: 'utf8' });
   return out.trim();
 }
 
@@ -927,7 +939,7 @@ async function main() {
     const sqlPurge = phases.join('\n'); // phases ne contient encore que la purge
     writeFileSync(FICHIER_SQL, `BEGIN;\nSET LOCAL synchronous_commit = off;\nSELECT setseed(${SEED});\n${sqlPurge}\nCOMMIT;\n`);
     console.log('Purge en cours…');
-    execFileSync(PG_BIN, ['-h', '127.0.0.1', '-p', '5544', '-U', 'recette', '-d', 'suivisante_recette', '-v', 'ON_ERROR_STOP=1', '-f', FICHIER_SQL], { stdio: 'inherit' });
+    execFileSync(PG_BIN, [...connArgs(['-v', 'ON_ERROR_STOP=1', '-f', FICHIER_SQL])], { stdio: 'inherit' });
     console.log('Purge terminée.'); return;
   }
   if (existantes && !RESET) {
@@ -984,7 +996,7 @@ ANALYZE "Dossier"; ANALYZE "EtapeTraitement"; ANALYZE "Assure"; ANALYZE "Societe
   writeFileSync(FICHIER_SQL, entete + phases.join('\n') + fin + '\n');
   console.log(`SQL généré : ${FICHIER_SQL} (${(readFileSync(FICHIER_SQL).length / 1048576).toFixed(1)} Mo)`);
   console.log('Exécution via psql (peut durer plusieurs minutes)…');
-  execFileSync(PG_BIN, ['-h', '127.0.0.1', '-p', '5544', '-U', 'recette', '-d', 'suivisante_recette', '-f', FICHIER_SQL], { stdio: 'inherit' });
+  execFileSync(PG_BIN, [...connArgs(['-f', FICHIER_SQL])], { stdio: 'inherit' });
   console.log('GÉNÉRATION TERMINÉE');
 }
 

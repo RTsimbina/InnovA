@@ -1,0 +1,182 @@
+[
+  {
+    "scenario": "A1 Login assuré portail.sanlam@innova.mg",
+    "attendu": "cookie session",
+    "obtenu": "obtenu",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "A1 Login assuré portail.telma@innova.mg",
+    "attendu": "cookie session",
+    "obtenu": "obtenu",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "A2 Page /portail rendue (assuré connecté)",
+    "attendu": "200 HTML",
+    "obtenu": "200 15521 octets",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "A3.1 API portail-client : 200 + type PORTAIL_CLIENT",
+    "attendu": "200/PORTAIL_CLIENT",
+    "obtenu": "200/PORTAIL_CLIENT",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "A3.2 Ses propres dossiers visibles (dossiers DEM-PORT)",
+    "attendu": "≥ 2 DEM-PORT",
+    "obtenu": "6",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "A3.3 Remboursements consultables (montant payé présent)",
+    "attendu": "≥ 1 PAYE avec montantPaye",
+    "obtenu": "2",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "A3.4 Ayants droit autorisés consultables (sans NSS complet)",
+    "attendu": "≥ 2 membres famille + nSS masqué (•)",
+    "obtenu": "4 membres, nSS masqué",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "A4.1 Isolation famille : dossiers limités à sa famille",
+    "attendu": "bénéficiaires ⊂ famille + lui",
+    "obtenu": "Rasoanaivo Tiana",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "A4.2 Isolation entre deux assurés : intersection vide",
+    "attendu": "0 dossier commun",
+    "obtenu": "0",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "A5 Recherche globale /api/portail refusée à un assuré",
+    "attendu": "403",
+    "obtenu": "403",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "A6 Paramètres d'identité forgés ignorés (périmètre issu du token seul)",
+    "attendu": "même réponse que sans paramètre",
+    "obtenu": "identiques",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "B1 Login entreprise contact.sanlam@sanlam.mg",
+    "attendu": "cookie session",
+    "obtenu": "obtenu",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "B1 Login entreprise contact.telma@telma.mg",
+    "attendu": "cookie session",
+    "obtenu": "obtenu",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "B2 Vue entreprise : 200 + type CONTACT_ENTREPRISE",
+    "attendu": "200/CONTACT_ENTREPRISE",
+    "obtenu": "200/CONTACT_ENTREPRISE",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "B3.1 Dossiers des salariés visibles",
+    "attendu": "≥ 1 dossier par société",
+    "obtenu": "50 / 50",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "B3.2 Isolation inter-sociétés : intersection vide",
+    "attendu": "0 dossier commun",
+    "obtenu": "0",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "B3.3 Société renvoyée = SA société",
+    "attendu": "nom non vide",
+    "obtenu": "Transport Mora Mora SARL",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "B4 Recherche globale /api/portail refusée à une entreprise",
+    "attendu": "403",
+    "obtenu": "403",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "B5 Paramètre société forgé ignoré",
+    "attendu": "réponse identique à la sienne",
+    "obtenu": "identiques",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "C1 Login prestataire contact@clinique-saintemarie.mg",
+    "attendu": "cookie session",
+    "obtenu": "obtenu",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "C1 Login prestataire facturation@hopital-principal.mg",
+    "attendu": "cookie session",
+    "obtenu": "obtenu",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "C2 Page /portail-prestataire rendue",
+    "attendu": "200 HTML",
+    "obtenu": "200",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "C3 Dashboard prestataire : 200 + fiche propre",
+    "attendu": "200 + nom prestataire",
+    "obtenu": "200 Clinique Sainte Marie",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "C4.1 Factures : accès autorisé pour les deux prestataires",
+    "attendu": "200/200",
+    "obtenu": "200/200",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "C4.2 Isolation prestataires : aucune facture/dossier partagé",
+    "attendu": "0 élément commun",
+    "obtenu": "0",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "C5 Actes et dossiers en cours : 200",
+    "attendu": "200",
+    "obtenu": "200",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "C6 Recherche globale /api/portail refusée à un prestataire",
+    "attendu": "403",
+    "obtenu": "403",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "D1 Sans session : /api/portail-client refusé",
+    "attendu": "401",
+    "obtenu": "401",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "D2 Sans session : /api/portail-prestataire refusé",
+    "attendu": "401",
+    "obtenu": "401",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "D3 Assuré → API prestataire : rôle refusé (fail-closed)",
+    "attendu": "403/404",
+    "obtenu": "403",
+    "verdict": "PASS"
+  }
+]
