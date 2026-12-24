@@ -3,6 +3,7 @@ import {
   reglesAccueil, reglesSante, reglesTechnique, reglesComptabilite,
   reglesAdmin, reglesDirection, reglesService, reglesAssure,
   reglesEntreprise, reglesPrestataire, listesStatiques, suggestionsDuContexte,
+  classerPriorisation,
 } from './suggestions';
 import { questionParId, questionsDuRole } from './catalog';
 import type { AssistantContext } from './types';
@@ -40,13 +41,22 @@ describe('Règles ACCUEIL', () => {
 
 describe('Règles SANTE', () => {
   it('propose l\'analyse en cours, l\'attente longue et les pièces manquantes', () => {
-    const r = reglesSante({ nbEnAnalyse: 3, nbAttenteLongue: 1, nbSansJustificatif: 5 });
+    const r = reglesSante({ nbEnAnalyse: 3, nbAttenteLongue: 1, nbSansJustificatif: 5, nbDicAttente: 0 });
     expect(r).toHaveLength(3);
     expect(r.find((s) => s.questionId === 'CONTROLE_ATTENTE_LONGTEMPS')?.urgence).toBe('HAUTE');
     expect(r.find((s) => s.questionId === 'CONTROLE_DOSSIERS_PIECES_ATTENTE')?.raison).toContain('5 dossier(s)');
   });
+  it('2.0 : DIC en attente → alerte haute de blocage', () => {
+    const r = reglesSante({ nbEnAnalyse: 0, nbAttenteLongue: 0, nbSansJustificatif: 0, nbDicAttente: 2 });
+    const dic = r.find((s) => s.raison?.includes('DIC en attente'));
+    expect(dic).toBeDefined();
+    expect(dic?.groupe).toBe('ALERTES');
+    expect(dic?.urgence).toBe('HAUTE');
+    expect(dic?.questionId).toBe('CONTROLE_DOSSIERS_ATTENTE_LISTE');
+    expect(dic?.raison).toContain('2 dossier(s)');
+  });
   it('rien sans donnée', () => {
-    expect(reglesSante({ nbEnAnalyse: 0, nbAttenteLongue: 0, nbSansJustificatif: 0 })).toEqual([]);
+    expect(reglesSante({ nbEnAnalyse: 0, nbAttenteLongue: 0, nbSansJustificatif: 0, nbDicAttente: 0 })).toEqual([]);
   });
 });
 
@@ -84,11 +94,24 @@ describe('Règles DIRECTION_GENERALE', () => {
 
 describe('Règles RESPONSABLE_SERVICE', () => {
   it('propose à assigner (urgent), retours, attente et retards du service', () => {
-    const r = reglesService({ nbAttente: 9, nbAAssigner: 3, nbRetours: 1, nbRetards: 2 });
+    const r = reglesService({ nbAttente: 9, nbAAssigner: 3, nbRetours: 1, nbRetards: 2, nbDicAttente: 0 });
     expect(r.map((s) => s.questionId).sort()).toEqual(
       ['RS_DOSSIERS_A_ASSIGNER', 'RS_DOSSIERS_ATTENTE', 'RS_DOSSIERS_RETARD', 'RS_RETOURS_TRAITER'].sort()
     );
     expect(r.find((s) => s.questionId === 'RS_DOSSIERS_A_ASSIGNER')?.urgence).toBe('HAUTE');
+  });
+  it('2.0 : DIC en attente du service → alerte haute', () => {
+    const r = reglesService({ nbAttente: 0, nbAAssigner: 0, nbRetours: 0, nbRetards: 0, nbDicAttente: 4 });
+    const dic = r.find((s) => s.raison?.includes('DIC en attente'));
+    expect(dic?.groupe).toBe('ALERTES');
+    expect(dic?.urgence).toBe('HAUTE');
+  });
+  it('2.0 : écart de performance dès 3 retards → question performance proposée', () => {
+    const r = reglesService({ nbAttente: 0, nbAAssigner: 0, nbRetours: 0, nbRetards: 5, nbDicAttente: 0 });
+    const ecart = r.find((s) => s.questionId === 'RS_PERFORMANCE_PERIODE');
+    expect(ecart).toBeDefined();
+    expect(ecart?.raison).toContain('5 retard(s)');
+    expect(ecart?.urgence).toBe('MOYENNE');
   });
 });
 
@@ -151,6 +174,7 @@ const dbMocks = vi.hoisted(() => ({
     aggregate: vi.fn().mockResolvedValue({ _sum: { montantReclame: null, montantPaye: null, montant: null }, _count: 0 }),
   },
   justificatif: { findMany: vi.fn().mockResolvedValue([]) },
+  dicDemande: { count: vi.fn().mockResolvedValue(0) },
   contrat: { count: vi.fn().mockResolvedValue(0), aggregate: vi.fn().mockResolvedValue({ _sum: {}, _count: 0 }) },
   utilisateur: { findUnique: vi.fn().mockResolvedValue(null) },
   etapeTraitement: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]), groupBy: vi.fn().mockResolvedValue([]) },
@@ -263,9 +287,42 @@ describe('suggestionsDuContexte — isolation et assemblage', () => {
     dbMocks.dossier.count.mockResolvedValue(2);
     dbMocks.dossier.findMany.mockResolvedValue([{ id: 'd1' }]);
     const res = await suggestionsDuContexte(ctxAssure('a1'));
-    const toutes = [...res.faq, ...res.activites, ...res.alertes, ...res.rapports];
+    const toutes = [...res.faq, ...res.activites, ...res.alertes, ...res.rapports, ...(res.priorisation ?? [])];
     for (const s of toutes) {
       expect(questionsDuRole('PORTAIL_CLIENT').some((q) => q.id === s.questionId)).toBe(true);
     }
+  });
+
+  it('2.0 : chaque suggestion dynamique est datée, priorisée et traçable', async () => {
+    dbMocks.assure.findMany.mockResolvedValue([{ id: 'a1' }]);
+    dbMocks.assure.findUnique.mockResolvedValue({ societeId: 'soc-A' });
+    dbMocks.dossier.count.mockResolvedValue(2);
+    dbMocks.dossier.findMany.mockResolvedValue([{ id: 'd1' }]);
+    const res = await suggestionsDuContexte(ctxAssure('a1'));
+    for (const s of [...res.activites, ...res.alertes, ...(res.priorisation ?? [])]) {
+      expect(s.date).toBeTruthy();
+      expect(s.priorite).toBeDefined();
+      expect(['HAUTE', 'MOYENNE', 'BASSE']).toContain(s.priorite);
+      expect(s.traceId).toMatch(/^[A-Z_]+:[0-9a-z]+$/);
+    }
+  });
+});
+
+describe('classerPriorisation (plan d\'action 2.0)', () => {
+  it('classe les alertes avant les activités avec rang, date et trace', () => {
+    const dateIso = '2026-12-24T10:00:00.000Z';
+    const classees = classerPriorisation(
+      [
+        { questionId: 'Q_ACTIV', groupe: 'ACTIVITES', raison: 'activité' },
+        { questionId: 'Q_ALERTE_HAUTE', groupe: 'ALERTES', urgence: 'HAUTE', raison: 'alerte haute' },
+        { questionId: 'Q_ALERTE_MOY', groupe: 'ALERTES', urgence: 'MOYENNE', raison: 'alerte moyenne' },
+        { questionId: 'Q_SANS_RAISON', groupe: 'ACTIVITES' }, // ignorée : pas de justification
+      ],
+      dateIso
+    );
+    expect(classees.map((s) => s.questionId)).toEqual(['Q_ALERTE_HAUTE', 'Q_ALERTE_MOY', 'Q_ACTIV']);
+    expect(classees.map((s) => s.rang)).toEqual([1, 2, 3]);
+    expect(classees.every((s) => s.date === dateIso && s.traceId && s.groupe === 'PRIORISATION')).toBe(true);
+    expect(classees.every((s) => s.priorite && ['HAUTE', 'MOYENNE', 'BASSE'].includes(s.priorite))).toBe(true);
   });
 });

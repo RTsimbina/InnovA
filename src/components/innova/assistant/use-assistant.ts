@@ -14,12 +14,14 @@
  */
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import type { AssistantResult } from '@/lib/assistant/types';
-import type { CatalogueResponse, Message, QuestionPublique, SuggestionCarte, SuggestionsResponse } from './types';
+import type { CatalogueResponse, ConversationDetail, ConversationListe, Message, QuestionPublique, SuggestionCarte, SuggestionsResponse } from './types';
 
 const INTERVALLE_RAFRAICHISSEMENT_MS = 60_000;
 
 /** Clé d'historique par rôle : la conversation ne traverse pas les comptes. */
 const cleHistorique = (role: string) => `assistant-conversation-${role}`;
+/** Clé du fil de conversation serveur (chat 2.0) — par rôle, par onglet. */
+const cleConversationServeur = (role: string) => `assistant-chat-conversation-${role}`;
 
 export function useAssistant() {
   const [catalogue, setCatalogue] = useState<CatalogueResponse | null>(null);
@@ -32,6 +34,10 @@ export function useAssistant() {
   const [recherche, setRecherche] = useState('');
   const [suggestions, setSuggestions] = useState<SuggestionsResponse | null>(null);
   const [chargementSuggestions, setChargementSuggestions] = useState(true);
+  // ─── Chat conversationnel 2.0 (serveur persistant, isolation userId) ───────
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [historique, setHistorique] = useState<ConversationListe[]>([]);
+  const [chargementHistorique, setChargementHistorique] = useState(false);
   const restaurationEnCours = useRef(false);
 
   const messageBienvenue = useCallback((data: CatalogueResponse, nom?: string, roleLabel?: string): Message => ({
@@ -55,6 +61,12 @@ export function useAssistant() {
         }
         const data: CatalogueResponse = await res.json();
         setCatalogue(data);
+        // Fil de conversation serveur (chat 2.0) : la conversationId persiste
+        // dans la session de l'onglet — jamais partagée entre comptes.
+        try {
+          const idServeur = sessionStorage.getItem(cleConversationServeur(data.role));
+          if (idServeur) setConversationId(idServeur);
+        } catch { /* sessionStorage indisponible : fil à la demande */ }
         // Historique de conversation (sessionStorage, clé par rôle) : la
         // conversation survit aux changements de vue du même onglet sans
         // jamais traverser les comptes ni les rôles.
@@ -219,6 +231,121 @@ export function useAssistant() {
     }
   }, [catalogue, messageBienvenue, suggestions?.nom, suggestions?.roleLabel]);
 
+  // ─── Chat conversationnel 2.0 — message libre en français ──────────────────
+
+  /** Message libre → garde serveur → NLU → moteur déterministe → réponse. */
+  const poserMessageLibre = useCallback(async (texte: string) => {
+    const contenu = texte.trim();
+    if (!contenu || enCours) return;
+    const idUser = `u-${Date.now()}`;
+    const idBot = `b-${Date.now()}`;
+    setMessages((prev) => [...prev, { id: idUser, role: 'user', texte: contenu }]);
+    setEnCours(true);
+    try {
+      const res = await fetch('/api/assistant/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: contenu, conversationId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMessages((prev) => [...prev, { id: idBot, role: 'assistant', erreur: data.erreur || 'Erreur lors du traitement du message.' }]);
+        return;
+      }
+      // Fil serveur : la conversationId est reprise au tour suivant
+      if (data.conversationId && catalogue) {
+        setConversationId(data.conversationId);
+        try { sessionStorage.setItem(cleConversationServeur(catalogue.role), data.conversationId); } catch { /* noop */ }
+      }
+      if (data.type === 'RESULTAT') {
+        setMessages((prev) => [...prev, {
+          id: idBot, role: 'assistant',
+          resultat: data.result as AssistantResult,
+          reformulation: data.reformulation ?? null,
+          mode: data.mode ?? 'deterministe',
+        }]);
+      } else if (data.type === 'CLARIFICATION') {
+        setMessages((prev) => [...prev, {
+          id: idBot, role: 'assistant',
+          texte: data.texte,
+          options: Array.isArray(data.options) ? data.options : undefined,
+          mode: data.mode ?? 'deterministe',
+        }]);
+      } else {
+        setMessages((prev) => [...prev, { id: idBot, role: 'assistant', texte: data.texte, mode: data.mode }]);
+      }
+    } catch {
+      setMessages((prev) => [...prev, { id: idBot, role: 'assistant', erreur: 'Erreur réseau. Veuillez réessayer.' }]);
+    } finally {
+      setEnCours(false);
+    }
+  }, [conversationId, enCours, catalogue]);
+
+  /** Clic sur une question complémentaire proposée par le chat. */
+  const poserOption = useCallback((questionId: string, _question: string) => {
+    const q = catalogue?.questions.find((x) => x.id === questionId);
+    if (!q) return;
+    const manquants = q.params.filter((p) => p.required);
+    if (manquants.length === 0) {
+      void poserQuestion(q);
+    } else {
+      setQuestionActive(q);
+      setParametres({});
+    }
+  }, [catalogue, poserQuestion]);
+
+  // ─── Historique des conversations (serveur, isolation userId) ──────────────
+
+  const chargerHistorique = useCallback(async () => {
+    setChargementHistorique(true);
+    try {
+      const res = await fetch('/api/assistant/conversations');
+      if (res.ok) {
+        const data = await res.json();
+        setHistorique(Array.isArray(data.conversations) ? data.conversations : []);
+      }
+    } catch { /* réseau indisponible : liste conservée */ } finally {
+      setChargementHistorique(false);
+    }
+  }, []);
+
+  /** Reprise d'une conversation archivée : le fil texte est rechargé du serveur. */
+  const ouvrirConversation = useCallback(async (id: string) => {
+    setEnCours(true);
+    try {
+      const res = await fetch(`/api/assistant/conversations/${id}`);
+      if (!res.ok) return;
+      const data: ConversationDetail = await res.json();
+      setConversationId(id);
+      if (catalogue) {
+        try { sessionStorage.setItem(cleConversationServeur(catalogue.role), id); } catch { /* noop */ }
+      }
+      setMessages(data.messages.map((m) => ({
+        id: m.id,
+        role: m.auteur === 'utilisateur' ? ('user' as const) : ('assistant' as const),
+        texte: m.contenu,
+      })));
+    } catch { /* erreur silencieuse : le fil courant est conservé */ } finally {
+      setEnCours(false);
+    }
+  }, [catalogue]);
+
+  /** Suppression d'une conversation archivée (la sienne uniquement). */
+  const supprimerConversation = useCallback(async (id: string) => {
+    try {
+      const res = await fetch(`/api/assistant/conversations/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        setHistorique((prev) => prev.filter((c) => c.id !== id));
+        if (id === conversationId) {
+          setConversationId(null);
+          if (catalogue) {
+            try { sessionStorage.removeItem(cleConversationServeur(catalogue.role)); } catch { /* noop */ }
+          }
+        }
+      }
+    } catch { /* erreur silencieuse : la liste est conservée */ }
+  }, [conversationId, catalogue]);
+
   const requisComplets =
     !!questionActive &&
     questionActive.params.filter((p) => p.required).every((p) => parametres[p.key]?.trim());
@@ -230,5 +357,7 @@ export function useAssistant() {
     categories, choisirQuestion, fermerQuestion,
     changerParametre, poserQuestion, poserSuggestion, requisComplets,
     suggestions, chargementSuggestions, chargerSuggestions, nouvelleConversation,
+    conversationId, historique, chargementHistorique,
+    poserMessageLibre, poserOption, chargerHistorique, ouvrirConversation, supprimerConversation,
   };
 }

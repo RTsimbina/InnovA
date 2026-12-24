@@ -1111,3 +1111,41 @@ model AnomalieEvenement {
 
   @@index([anomalieId, date])
 }
+
+// ─── Assistant conversationnel 2.0 — historique des conversations ────────────
+// Une conversation appartient à UN utilisateur : toute lecture/écriture filtre
+// `userId` dérivé du token signé (isolation stricte, testée). Le rôle est figé
+// à la création pour l'affichage du fil d'historique — la sécurité des
+// questions reste dérivée du token à chaque exécution (le moteur re-vérifie).
+// Pas de FK vers Utilisateur (couplage léger, même pattern que MessageBot /
+// BotSession) : conservation applicative de 90 jours (purge opportuniste),
+// aucun contenu transmis à un fournisseur externe — voir
+// docs/ARCHITECTURE-ASSISTANT-CONVERSATIONNEL.md §4.
+model AssistantConversation {
+  id        String   @id @default(cuid())
+  userId    String
+  /// Rôle de l'utilisateur à la création (affichage historique uniquement)
+  role      String
+  /// Titre dérivé du premier message (tronqué côté serveur)
+  titre     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  messages  AssistantMessage[]
+
+  @@index([userId, updatedAt])
+}
+
+model AssistantMessage {
+  id             String                @id @default(cuid())
+  conversationId String
+  conversation   AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  /// "utilisateur" | "assistant"
+  auteur         String
+  contenu        String
+  /// Traçabilité légère : intention détectée, questionId exécuté, mode
+  /// ("deterministe" | "enrichi"). JAMAIS de résultat métier chiffré.
+  metadonnees    Json?
+  createdAt      DateTime @default(now())
+
+  @@index([conversationId, createdAt])
+}
