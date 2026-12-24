@@ -202,6 +202,34 @@ export const DOSSIER_ROLE_TRANSITIONS: Record<string, string[]> = {
   EN_PAIEMENT_PAYE: ['ADMINISTRATEUR', 'COMPTABILITE'],
 };
 
+/**
+ * Responsables de chaque ÉTAPE du circuit (audit 2026-12 §8 — verrouillage
+ * transmetteur, Règle n° 3 « lecture globale, écriture restreinte ») : un
+ * rôle hors des responsables de l'étape COURANTE ne peut PAS modifier un
+ * dossier — ni transition, ni champ métier (contrôle côté serveur, un appel
+ * API direct ne contourne pas l'interface). Après chaque transmission le
+ * transmetteur SORT des responsables de l'étape suivante ; les retours nommés
+ * (RETOURNE_*) et la réorientation DCI rétablissent les droits du
+ * destinataire ; l'ADMINISTRATEUR reste en supervision partout.
+ *
+ * SOURCE UNIQUE (statuts.ts) : la garde serveur de PATCH /api/dossiers/[id]
+ * consomme CE tableau — le déplacement hors de la route le rend testable
+ * (scénarios obligatoires : transmetteur déchu, destinataire habilité,
+ * retour rétablissant les droits) sans dupliquer la règle.
+ */
+export const RESPONSABLES_ETAPE: Record<string, string[]> = {
+  RECU: ['ACCUEIL', 'ADMINISTRATEUR'],
+  EN_ANALYSE: ['SANTE', 'ADMINISTRATEUR'],
+  VALIDE: ['TECHNIQUE', 'RESPONSABLE_SERVICE', 'COMPTABILITE', 'ADMINISTRATEUR'],
+  RETOURNE_GESTIONNAIRE: ['TECHNIQUE', 'RESPONSABLE_SERVICE', 'ADMINISTRATEUR'],
+  RETOURNE_DIRECTEUR_MEDICAL: ['SANTE', 'ADMINISTRATEUR'],
+  TRANSMIS_DCI_COMPTA: ['SANTE', 'TECHNIQUE', 'RESPONSABLE_SERVICE', 'ADMINISTRATEUR'],
+  EN_COMPTABILITE: ['COMPTABILITE', 'ADMINISTRATEUR'],
+  EN_PAIEMENT: ['COMPTABILITE', 'ADMINISTRATEUR'],
+  PAYE: ['COMPTABILITE', 'ADMINISTRATEUR'],
+  REJETE: ['ADMINISTRATEUR'],
+};
+
 // ─── Priorité d'un dossier (circuit cible §3) ────────────────────────────────
 // URGENT n'est PAS un type de dossier : c'est un niveau de priorité applicable
 // aux dossiers TP et RD (categorieDossier REMBOURSEMENT_ASSURE /

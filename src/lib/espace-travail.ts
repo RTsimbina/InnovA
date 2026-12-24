@@ -194,3 +194,40 @@ export function whereEnCoursTraitement(
     ],
   };
 }
+
+// ─── Garde de périmètre NOMINATIF (refonte espaces de travail, §7) ──────────
+//
+// RÈGLE n° 3 (lecture globale, écriture restreinte) : la LECTURE d'un dossier
+// reste globale pour les utilisateurs internes — la restriction porte sur
+// l'ÉCRITURE. Un dossier affecté nommément n'est modifiable que par son
+// affectataire (ou le destinataire nommé d'un retour) : le collaborateur ou
+// le médecin d'à côté ne peut pas traiter le dossier d'un autre, même si la
+// matrice de transitions lui donnerait le droit par statut. Serveur
+// uniquement — un appel API direct ne contourne pas l'interface.
+//
+// Fonction PURE (extraite de PATCH /api/dossiers/[id] pour être testée —
+// scénarios obligatoires « modification d'un dossier non affecté ») : renvoie
+// le message 403 si le rôle est hors périmètre, null sinon. La LECTURE ne
+// passe JAMAIS ici : aucun filtre de lecture n'est fondé sur l'affectation.
+export function refusPerimetreNominatif(
+  role: string,
+  userId: string | null | undefined,
+  affectations: {
+    techniqueAssigneeId: string | null | undefined;
+    santeAssigneeId: string | null | undefined;
+    retourDestinataireId: string | null | undefined;
+  },
+): string | null {
+  if (role === 'TECHNIQUE' && affectations.techniqueAssigneeId && affectations.techniqueAssigneeId !== userId) {
+    return "Ce dossier est assigné à un autre collaborateur du service Technique — il n'est pas dans votre périmètre de travail.";
+  }
+  if (
+    role === 'SANTE' &&
+    affectations.santeAssigneeId &&
+    affectations.santeAssigneeId !== userId &&
+    affectations.retourDestinataireId !== userId
+  ) {
+    return "Ce dossier est affecté à un autre médecin-conseil — il n'est pas dans votre périmètre de travail.";
+  }
+  return null;
+}

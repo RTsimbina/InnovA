@@ -12,6 +12,11 @@ import { contratCreateSchema } from '@/lib/validation';
 import { plageDepuisParams, filtreDateChamp } from '@/lib/periodes';
 import { calculerBudgetContrat } from '@/lib/budget-contrats';
 import { enNombre } from '@/lib/money';
+// Permission SPÉCIFIQUE de création de contrats (Règle n° 2 — matrice 14/12) :
+// l'accès en MODIFICATION au module « societes » ne donne PAS la création de
+// contrats. La garde est appliquée ICI, côté serveur, indépendamment du
+// pare-feu Edge : un appel direct à l'API ne contourne pas l'interdiction.
+import { peutCreerContrat, ERREUR_CREATION_CONTRAT } from '@/lib/contrats-permissions';
 
 // ─── GET : Liste des contrats ──────────────────────────────────────────────
 
@@ -75,6 +80,16 @@ export async function POST(request: NextRequest) {
   try {
     const authError = await checkAuth(request);
     if (authError) return authError;
+
+    // ─── Permission SPÉCIFIQUE de création (Règle n° 2 — matrice 14/12) ────
+    // Indépendante du pare-feu Edge et du niveau du module « societes » :
+    // une permission générale de modification sur Sociétés n'autorise PAS la
+    // création de contrats. Contrôle CÔTÉ SERVEUR (identité du JWT injectée
+    // par le middleware — un en-tête forgé n'existe plus à cette étape).
+    const roleDemandeur = request.headers.get('x-user-role') || '';
+    if (!peutCreerContrat(roleDemandeur)) {
+      return NextResponse.json({ erreur: ERREUR_CREATION_CONTRAT }, { status: 403 });
+    }
 
     // ─── Isolation des données : garde fail-closed (défense en profondeur —
     // la matrice Edge n'admet déjà que des rôles internes pour l'écriture, mais
