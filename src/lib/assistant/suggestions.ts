@@ -24,7 +24,9 @@ import { findRetards, findAnomalies } from '@/lib/kpi-queries';
 
 // ─── Types publics ───────────────────────────────────────────────────────────
 
-export type GroupeSuggestion = 'FAQ' | 'ACTIVITES' | 'ALERTES' | 'RAPPORTS';
+export type GroupeSuggestion = 'FAQ' | 'ACTIVITES' | 'ALERTES' | 'RAPPORTS' | 'PRIORISATION';
+
+export type PrioriteSuggestion = 'HAUTE' | 'MOYENNE' | 'BASSE';
 
 export interface SuggestionDef {
   /** Identifiant de question du catalogue (ex : DG_DOSSIERS_RETARD) */
@@ -36,6 +38,12 @@ export interface SuggestionDef {
    *  (absent pour les sélections statiques FAQ / rapports) */
   raison?: string;
   urgence?: 'HAUTE' | 'MOYENNE';
+  /** Niveau de priorité affiché (dérivé de urgence, BASSE par défaut) */
+  priorite?: PrioriteSuggestion;
+  /** Date de calcul de la suggestion (ISO — l'information peut vieillir) */
+  date?: string;
+  /** Identifiant de traçabilité stable (questionId + empreinte des mesures) */
+  traceId?: string;
   /** Paramètres préremplis proposés avec la question (optionnels) */
   params?: Record<string, string>;
 }
@@ -45,6 +53,13 @@ export interface SuggestionsParGroupe {
   activites: SuggestionDef[];
   alertes: SuggestionDef[];
   rapports: SuggestionDef[];
+  /** Recommandations de priorisation : alertes puis activités, classées */
+  priorisation: SuggestionPriorisee[];
+}
+
+export interface SuggestionPriorisee extends SuggestionDef {
+  /** Rang dans le plan d'action (1 = à traiter en premier) */
+  rang: number;
 }
 
 // ─── Listes statiques curatées (FAQ / Analyse & rapports) ────────────────────
@@ -93,12 +108,12 @@ export function listesStatiques(role: RoleType): { faq: SuggestionDef[]; rapport
 // ─── Mesures (entrées des règles — plaines, testables sans base) ─────────────
 
 export interface MesuresAccueil { nbAReceptionner: number; nbAttenteLongue: number; nbContratsEcheance: number; }
-export interface MesuresSante { nbEnAnalyse: number; nbAttenteLongue: number; nbSansJustificatif: number; }
+export interface MesuresSante { nbEnAnalyse: number; nbAttenteLongue: number; nbSansJustificatif: number; nbDicAttente: number; }
 export interface MesuresTechnique { nbPrestatairesIncomplets: number; nbOperationsSensibles: number; }
 export interface MesuresComptabilite { nbRemboursementsAttente: number; montantImpaye: number; }
 export interface MesuresAdmin { nbAttente: number; montantImpaye: number; nbRetards: number; nbAnomalies: number; }
 export interface MesuresDirection { nbOuverts: number; nbEnPaiement: number; nbRetards: number; nbContratsEcheance: number; }
-export interface MesuresService { nbAttente: number; nbAAssigner: number; nbRetours: number; nbRetards: number; }
+export interface MesuresService { nbAttente: number; nbAAssigner: number; nbRetours: number; nbRetards: number; nbDicAttente: number; }
 export interface MesuresAssure { nbEnCours: number; nbSansPieces: number; }
 export interface MesuresEntreprise { nbEnCours: number; nbAppelsEnAttente: number; nbContratsEcheance: number; }
 export interface MesuresPrestataire { nbAttentePaiement: number; montantRestant: number; }
@@ -123,6 +138,9 @@ export function reglesSante(m: MesuresSante): SuggestionDef[] {
   const r: SuggestionDef[] = [];
   if (m.nbEnAnalyse > 0) {
     r.push({ questionId: 'CONTROLE_DOSSIERS_ATTENTE_LISTE', groupe: 'ACTIVITES', raison: `${m.nbEnAnalyse} dossier(s) en analyse attendent votre contrôle médical.` });
+  }
+  if (m.nbDicAttente > 0) {
+    r.push({ questionId: 'CONTROLE_DOSSIERS_ATTENTE_LISTE', groupe: 'ALERTES', urgence: 'HAUTE', raison: `${m.nbDicAttente} dossier(s) bloqué(s) par une DIC en attente de réponse du destinataire.` });
   }
   if (m.nbAttenteLongue > 0) {
     r.push({ questionId: 'CONTROLE_ATTENTE_LONGTEMPS', groupe: 'ALERTES', urgence: 'HAUTE', raison: `${m.nbAttenteLongue} dossier(s) en analyse depuis plus de 10 jours.` });
@@ -191,6 +209,9 @@ export function reglesService(m: MesuresService): SuggestionDef[] {
   if (m.nbAAssigner > 0) {
     r.push({ questionId: 'RS_DOSSIERS_A_ASSIGNER', groupe: 'ACTIVITES', urgence: 'HAUTE', raison: `${m.nbAAssigner} dossier(s) du service restent sans collaborateur assigné.` });
   }
+  if (m.nbDicAttente > 0) {
+    r.push({ questionId: 'RS_DOSSIERS_ATTENTE', groupe: 'ALERTES', urgence: 'HAUTE', raison: `${m.nbDicAttente} dossier(s) du service bloqué(s) par une DIC en attente de réponse.` });
+  }
   if (m.nbRetours > 0) {
     r.push({ questionId: 'RS_RETOURS_TRAITER', groupe: 'ACTIVITES', raison: `${m.nbRetours} dossier(s) officiellement retourné(s) au traitement du service.` });
   }
@@ -199,6 +220,10 @@ export function reglesService(m: MesuresService): SuggestionDef[] {
   }
   if (m.nbRetards > 0) {
     r.push({ questionId: 'RS_DOSSIERS_RETARD', groupe: 'ALERTES', urgence: 'HAUTE', raison: `${m.nbRetards} dossier(s) du service dépassent le délai cible de leur étape.` });
+  }
+  // Écart de performance : plusieurs retards → analyser la performance de l'équipe
+  if (m.nbRetards >= 3) {
+    r.push({ questionId: 'RS_PERFORMANCE_PERIODE', groupe: 'ACTIVITES', urgence: 'MOYENNE', raison: `Écart de performance : ${m.nbRetards} retard(s) constaté(s) — comparez les délais réels de l'équipe aux délais cibles.` });
   }
   return r;
 }
@@ -256,9 +281,11 @@ async function mesuresAccueil(): Promise<MesuresAccueil> {
 }
 
 async function mesuresSante(): Promise<MesuresSante> {
-  const [nbEnAnalyse, nbAttenteLongue] = await Promise.all([
+  const [nbEnAnalyse, nbAttenteLongue, nbDicAttente] = await Promise.all([
     db.dossier.count({ where: { statut: 'EN_ANALYSE' } }),
     db.dossier.count({ where: { statut: 'EN_ANALYSE', dateReception: { lt: DEJA_10_JOURS() } } }),
+    // DIC en attente : demandes d'informations complémentaires sans réponse
+    db.dicDemande.count({ where: { statut: 'EN_ATTENTE' } }),
   ]);
   // Pièces manquantes : même logique bornée que la question CONTROLE_DOSSIERS_PIECES_ATTENTE
   const candidats = await db.dossier.findMany({
@@ -270,7 +297,7 @@ async function mesuresSante(): Promise<MesuresSante> {
   const avecJustif = ids.length
     ? new Set((await db.justificatif.findMany({ where: { dossierId: { in: ids } }, select: { dossierId: true } })).map((j) => j.dossierId))
     : new Set<string>();
-  return { nbEnAnalyse, nbAttenteLongue, nbSansJustificatif: candidats.filter((d) => !avecJustif.has(d.id)).length };
+  return { nbEnAnalyse, nbAttenteLongue, nbSansJustificatif: candidats.filter((d) => !avecJustif.has(d.id)).length, nbDicAttente };
 }
 
 async function mesuresTechnique(): Promise<MesuresTechnique> {
@@ -328,10 +355,12 @@ async function mesuresService(ctx: AssistantContext): Promise<MesuresService | n
   const p = await perimetreDuContexte(ctx);
   if (!p) return null;
   const maintenant = new Date();
-  const [nbAttente, nbAAssigner, nbRetours, dossiers] = await Promise.all([
+  const [nbAttente, nbAAssigner, nbRetours, nbDicAttente, dossiers] = await Promise.all([
     db.dossier.count({ where: { statut: { in: p.statuts } } }),
     db.dossier.count({ where: { statut: { in: p.statuts }, [p.champGestionnaire]: null } }),
     db.dossier.count({ where: { statut: { in: p.retours } } }),
+    // DIC en attente, restreintes aux dossiers du périmètre du service
+    db.dicDemande.count({ where: { statut: 'EN_ATTENTE', dossier: { statut: { in: p.statuts } } } }),
     db.dossier.findMany({
       where: { statut: { in: p.statuts } },
       select: { statut: true, dateReception: true },
@@ -340,7 +369,7 @@ async function mesuresService(ctx: AssistantContext): Promise<MesuresService | n
     }),
   ]);
   const nbRetards = dossiers.filter((d) => (maintenant.getTime() - d.dateReception.getTime()) / MS_JOUR > (d.statut === 'EN_ANALYSE' ? 10 : 5)).length;
-  return { nbAttente, nbAAssigner, nbRetours, nbRetards };
+  return { nbAttente, nbAAssigner, nbRetours, nbDicAttente, nbRetards };
 }
 
 async function mesuresAssure(ctx: AssistantContext): Promise<MesuresAssure> {
@@ -384,11 +413,44 @@ async function mesuresPrestataire(ctx: AssistantContext): Promise<MesuresPrestat
   return { nbAttentePaiement, montantRestant };
 }
 
+// ─── Priorisation : plan d'action classé (alertes d'abord) ───────────────────
+
+const ORDRE_PRIORITE: Record<'HAUTE' | 'MOYENNE', number> = { HAUTE: 0, MOYENNE: 1 };
+const RANG_PAR_DEFAUT = 2;
+
+/** Empreinte stable courte (djb2) — identifiant de traçabilité des suggestions. */
+function empreinte(texte: string): string {
+  let h = 5381;
+  for (let i = 0; i < texte.length; i++) h = ((h << 5) + h + texte.charCodeAt(i)) >>> 0;
+  return h.toString(36).slice(0, 8);
+}
+
+/**
+ * Recommandations de priorisation : alertes puis activités justifiées,
+ * rangées de 1 (à traiter en premier) à N, chaque entrée datée et traçable.
+ */
+export function classerPriorisation(dynamiques: SuggestionDef[], dateIso: string): SuggestionPriorisee[] {
+  const justifiees = dynamiques.filter((s) => s.raison);
+  justifiees.sort((a, b) =>
+    ((a.urgence ? ORDRE_PRIORITE[a.urgence] : RANG_PAR_DEFAUT) - (b.urgence ? ORDRE_PRIORITE[b.urgence] : RANG_PAR_DEFAUT)) ||
+    a.questionId.localeCompare(b.questionId)
+  );
+  return justifiees.slice(0, 5).map((s, i) => ({
+    ...s,
+    rang: i + 1,
+    groupe: 'PRIORISATION' as const,
+    priorite: s.urgence ?? 'BASSE',
+    date: s.date ?? dateIso,
+    traceId: s.traceId ?? `${s.questionId}:${empreinte(s.raison ?? '')}`,
+  }));
+}
+
 // ─── Assemblage : mesures → règles → groupes, validé contre le catalogue ─────
 
 /** Assemble les suggestions complètes d'un contexte (FAQ + dynamiques + rapports). */
 export async function suggestionsDuContexte(ctx: AssistantContext): Promise<SuggestionsParGroupe> {
   const { faq, rapports } = listesStatiques(ctx.role);
+  const dateIso = new Date().toISOString();
 
   let dynamiques: SuggestionDef[] = [];
   switch (ctx.role) {
@@ -434,6 +496,10 @@ export async function suggestionsDuContexte(ctx: AssistantContext): Promise<Sugg
     return {
       ...s,
       question: q.question,
+      // 2.0 : chaque suggestion dynamique est datée, priorisée et traçable
+      priorite: s.urgence ?? (s.raison ? 'BASSE' : undefined),
+      date: s.date ?? dateIso,
+      traceId: s.traceId ?? (s.raison ? `${s.questionId}:${empreinte(s.raison)}` : undefined),
       params: s.params ? Object.fromEntries(Object.entries(s.params).map(([k, v]) => [k, String(v).slice(0, 120)])) : undefined,
     };
   };
@@ -444,5 +510,6 @@ export async function suggestionsDuContexte(ctx: AssistantContext): Promise<Sugg
     activites: dyn.filter((s) => s.groupe === 'ACTIVITES'),
     alertes: dyn.filter((s) => s.groupe === 'ALERTES'),
     rapports,
+    priorisation: classerPriorisation(dyn, dateIso),
   };
 }

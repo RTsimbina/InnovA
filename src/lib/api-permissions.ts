@@ -244,6 +244,119 @@ export const API_PERMISSIONS: Record<
       ],
     },
   },
+  // ─── Assistant conversationnel 2.0 (sous-routes, préfixe le plus long) ──────
+  '/api/assistant/chat': {
+    // Le chat est une consultation (aucune écriture métier) : mêmes rôles que
+    // /api/assistant. La sécurité reste dérivée du token + moteur à chaque
+    // exécution (garde anti-injection + NLU limitée au catalogue du rôle).
+    roles: [
+      'ADMINISTRATEUR',
+      'DIRECTION_GENERALE',
+      'RESPONSABLE_SERVICE',
+      'ACCUEIL',
+      'TECHNIQUE',
+      'COMPTABILITE',
+      'SANTE',
+      'PORTAIL_CLIENT',
+      'CONTACT_ENTREPRISE',
+      'PRESTATAIRE',
+    ],
+    methods: {
+      POST: [
+        'ADMINISTRATEUR',
+        'DIRECTION_GENERALE',
+        'RESPONSABLE_SERVICE',
+        'ACCUEIL',
+        'TECHNIQUE',
+        'COMPTABILITE',
+        'SANTE',
+        'PORTAIL_CLIENT',
+        'CONTACT_ENTREPRISE',
+        'PRESTATAIRE',
+      ],
+    },
+  },
+  '/api/assistant/conversations': {
+    // Historique de conversations : strictement personnel (filtre userId du
+    // token signé côté handler ; DELETE limité à son propre périmètre).
+    roles: [
+      'ADMINISTRATEUR',
+      'DIRECTION_GENERALE',
+      'RESPONSABLE_SERVICE',
+      'ACCUEIL',
+      'TECHNIQUE',
+      'COMPTABILITE',
+      'SANTE',
+      'PORTAIL_CLIENT',
+      'CONTACT_ENTREPRISE',
+      'PRESTATAIRE',
+    ],
+    methods: {
+      GET: [
+        'ADMINISTRATEUR',
+        'DIRECTION_GENERALE',
+        'RESPONSABLE_SERVICE',
+        'ACCUEIL',
+        'TECHNIQUE',
+        'COMPTABILITE',
+        'SANTE',
+        'PORTAIL_CLIENT',
+        'CONTACT_ENTREPRISE',
+        'PRESTATAIRE',
+      ],
+      DELETE: [
+        'ADMINISTRATEUR',
+        'DIRECTION_GENERALE',
+        'RESPONSABLE_SERVICE',
+        'ACCUEIL',
+        'TECHNIQUE',
+        'COMPTABILITE',
+        'SANTE',
+        'PORTAIL_CLIENT',
+        'CONTACT_ENTREPRISE',
+        'PRESTATAIRE',
+      ],
+    },
+  },
+  '/api/assistant/actions': {
+    // Actions assistées = brouillons uniquement (aucune écriture métier dans
+    // la route) ; réservés aux rôles internes. La confirmation humaine passe
+    // par les interfaces existantes, qui re-vérifient les permissions.
+    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
+    methods: {
+      POST: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
+    },
+  },
+  '/api/assistant/supervision': {
+    // Supervision IA : vue complète pour l'ADMINISTRATEUR, usage personnel
+    // pour les autres rôles (le handler différencie ; aucun secret renvoyé).
+    roles: [
+      'ADMINISTRATEUR',
+      'DIRECTION_GENERALE',
+      'RESPONSABLE_SERVICE',
+      'ACCUEIL',
+      'TECHNIQUE',
+      'COMPTABILITE',
+      'SANTE',
+      'PORTAIL_CLIENT',
+      'CONTACT_ENTREPRISE',
+      'PRESTATAIRE',
+    ],
+    methods: {
+      GET: [
+        'ADMINISTRATEUR',
+        'DIRECTION_GENERALE',
+        'RESPONSABLE_SERVICE',
+        'ACCUEIL',
+        'TECHNIQUE',
+        'COMPTABILITE',
+        'SANTE',
+        'PORTAIL_CLIENT',
+        'CONTACT_ENTREPRISE',
+        'PRESTATAIRE',
+      ],
+    },
+  },
   '/api/import': {
     // Matrice 14/12/2026 (module « import ») : DG et RS en MODIFICATION
     // (rôles + écritures) ; Technique, Comptabilité et Contrôle Santé en

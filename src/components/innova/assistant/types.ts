@@ -27,6 +27,11 @@ export interface Message {
   texte?: string;
   resultat?: AssistantResult;
   erreur?: string;
+  /** Chat 2.0 : questions complémentaires cliquables (clarification) */
+  options?: { questionId: string; question: string }[];
+  /** Chat 2.0 : reformulation LLM (décorative) + mode de réponse */
+  reformulation?: string | null;
+  mode?: 'deterministe' | 'enrichi';
 }
 
 export const PERIODE_PRESETS = [
@@ -46,7 +51,7 @@ export const PERIODE_PRESETS = [
 // Miroir de src/lib/assistant/suggestions.ts (SuggestionDef) — déclaré côté
 // client pour ne JAMAIS tirer le module serveur (db) dans le bundle navigateur.
 
-export type GroupeSuggestion = 'FAQ' | 'ACTIVITES' | 'ALERTES' | 'RAPPORTS';
+export type GroupeSuggestion = 'FAQ' | 'ACTIVITES' | 'ALERTES' | 'RAPPORTS' | 'PRIORISATION';
 
 export interface SuggestionCarte {
   questionId: string;
@@ -55,6 +60,11 @@ export interface SuggestionCarte {
   groupe: GroupeSuggestion;
   raison?: string;
   urgence?: 'HAUTE' | 'MOYENNE';
+  /** 2.0 : priorité affichée, date de calcul et traçabilité */
+  priorite?: 'HAUTE' | 'MOYENNE' | 'BASSE';
+  date?: string;
+  traceId?: string;
+  rang?: number;
   params?: Record<string, string>;
 }
 
@@ -67,4 +77,22 @@ export interface SuggestionsResponse {
   activites: SuggestionCarte[];
   alertes: SuggestionCarte[];
   rapports: SuggestionCarte[];
+  /** 2.0 : recommandations de priorisation (plan d'action classé) */
+  priorisation?: SuggestionCarte[];
+}
+
+// ─── Historique des conversations (chat 2.0, types miroirs) ──────────────────
+
+export interface ConversationListe {
+  id: string;
+  titre: string;
+  role: string;
+  createdAt: string;
+  updatedAt: string;
+  nbMessages: number;
+}
+
+export interface ConversationDetail {
+  conversation: ConversationListe;
+  messages: { id: string; auteur: string; contenu: string; metadonnees: Record<string, unknown> | null; createdAt: string }[];
 }

@@ -17,7 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   HelpCircle, Activity, AlertTriangle, BarChart3, ChevronRight,
-  RefreshCw, Loader2, Inbox, ShieldCheck,
+  RefreshCw, Loader2, Inbox, ShieldCheck, ListOrdered,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { SuggestionCarte, SuggestionsResponse } from './types';
@@ -115,6 +115,49 @@ export default function AssistantSuggestions({ suggestions, chargement, onPoser,
           Actualiser <span className="text-muted-foreground">({misAJour})</span>
         </Button>
       </div>
+
+      {/* ─── 2.0 : Recommandations de priorisation (plan d'action classé) ─── */}
+      {suggestions.priorisation && suggestions.priorisation.length > 0 && (
+        <section aria-label="Recommandations de priorisation">
+          <TitreSection
+            icone={<ListOrdered className="h-4 w-4 text-brand-600" />}
+            titre="Recommandations de priorisation"
+            sousTitre="Plan d'action classé — chaque suggestion est datée, priorisée et traçable"
+          />
+          <ol className="space-y-2">
+            {suggestions.priorisation.map((s) => (
+              <li key={s.traceId ?? s.questionId}>
+                <button
+                  type="button"
+                  onClick={() => onPoser(s)}
+                  className="w-full text-left rounded-lg border p-3 bg-card hover:bg-muted/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                >
+                  <div className="flex items-center gap-2 mb-1 flex-wrap">
+                    <span className="h-5 w-5 rounded-full bg-brand-600 text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
+                      {s.rang ?? ''}
+                    </span>
+                    <Badge
+                      className={cn(
+                        'text-[9px] px-1.5 py-0 shrink-0',
+                        s.priorite === 'HAUTE' ? 'bg-red-600 text-white' : s.priorite === 'MOYENNE' ? 'bg-amber-500 text-white' : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      {s.priorite === 'HAUTE' ? 'PRIORITÉ HAUTE' : s.priorite === 'MOYENNE' ? 'PRIORITÉ MOYENNE' : 'À PROGRAMMER'}
+                    </Badge>
+                    {s.date && (
+                      <span className="text-[10px] text-muted-foreground">
+                        calculé le {new Date(s.date).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}
+                      </span>
+                    )}
+                    {s.traceId && <span className="text-[9px] text-muted-foreground/70 ml-auto truncate max-w-[140px]">trace : {s.traceId}</span>}
+                  </div>
+                  <p className="text-xs leading-snug">{s.raison ?? s.question}</p>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
 
       {/* ─── 2. Questions fréquentes ─── */}
       <section aria-label="Questions fréquentes">
