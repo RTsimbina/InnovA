@@ -36,9 +36,16 @@ afterEach(() => {
 });
 
 describe('chargerNiveauxApi (fetcher pur)', () => {
-  it('retourne les niveaux sur 200', async () => {
+  it('retourne niveaux + surcharges brutes sur 200', async () => {
+    const SURCHARGES_A = { utilisateurs: 'CONSULTATION' } as const;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      reponseFetch(200, { niveaux: NIVEAUX_A, surcharges: SURCHARGES_A })));
+    await expect(chargerNiveauxApi()).resolves.toEqual({ niveaux: NIVEAUX_A, surcharges: SURCHARGES_A });
+  });
+
+  it('payload sans surcharges → dict vide (compatibilité serveur antérieur)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reponseFetch(200, { niveaux: NIVEAUX_A })));
-    await expect(chargerNiveauxApi()).resolves.toEqual(NIVEAUX_A);
+    await expect(chargerNiveauxApi()).resolves.toEqual({ niveaux: NIVEAUX_A, surcharges: {} });
   });
 
   it('retourne SESSION_PERIMEE sur 401 et null sur 503 (échec transitoire)', async () => {
@@ -59,13 +66,17 @@ describe('chargerNiveauxApi (fetcher pur)', () => {
 
 describe('useNiveauxEffectifs — déclencheurs', () => {
   it('charge les niveaux dès l\u2019authentification avec une vue résolue', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(reponseFetch(200, { niveaux: NIVEAUX_A }));
+    const fetchMock = vi.fn().mockResolvedValue(reponseFetch(200, {
+      niveaux: NIVEAUX_A,
+      surcharges: { utilisateurs: 'CONSULTATION' },
+    }));
     vi.stubGlobal('fetch', fetchMock);
 
     const { result } = renderHook(() => useNiveauxEffectifs({ authentifie: true, vue: 'dossiers' }));
     await act(async () => {});
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(result.current.niveaux).toEqual(NIVEAUX_A);
+    expect(result.current.surcharges).toEqual({ utilisateurs: 'CONSULTATION' });
   });
 
   it('charge AUSSI au montage sans ?vue= (URL canonique pas encore posée)', async () => {

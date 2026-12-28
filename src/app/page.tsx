@@ -47,7 +47,7 @@ import AideView from '@/components/innova/aide-view';
 import PermissionsView from '@/components/innova/permissions/permissions-view';
 // Définition PURE de la navigation (extraite pour être testée — Règle n° 1 :
 // visibilité des menus vérifiée séparément des autorisations API) :
-import { allNavItems, type View } from '@/lib/navigation-items';
+import { allNavItems, filtrerNavigation, type View } from '@/lib/navigation-items';
 
 interface Kpis {
   direction: { totalRecus: number; totalTraites: number; totalPayes: number; totalRejetes: number; delaiMoyenGlobal: number; montantTotalReclame: number; montantTotalPaye: number; tauxRejet: number };
@@ -109,7 +109,7 @@ function ContenuSante() {
   // Échec transitoire : niveaux précédents conservés (aucun flash) ; sans
   // aucun niveau jamais chargé, dégradation contrôlée en {} : les menus
   // suivent le rôle seul (la sécurité reste appliquée côté serveur).
-  const { niveaux } = useNiveauxEffectifs({
+  const { niveaux, surcharges } = useNiveauxEffectifs({
     authentifie: isAuthenticated,
     vue: searchParams.get(PARAM_VUE),
     onSessionPerimee: () => signOut({ callbackUrl: '/login?motif=acces-modifies' }),
@@ -124,18 +124,18 @@ function ContenuSante() {
     }
   }, [role, router]);
 
-  // Filtrer la navigation selon le rôle, puis selon la matrice d'accès
-  // (module « Aucun accès » = masqué — la garde serveur reste en dernier recours).
-  // Les niveaux sont revalidés par useNiveauxEffectifs : un module retiré
-  // disparaît du menu ET de la garde d'URL (clesAutorisees) dès la prochaine
-  // navigation, au retour de visibilité de l'onglet ou au plus tard 60 s.
-  const navItems = useMemo(() => {
-    if (!role) return [];
-    return allNavItems.filter(item =>
-      item.roles.includes(role) &&
-      (niveaux ? niveaux[item.key] !== 'AUCUN' : true),
-    );
-  }, [role, niveaux]);
+  // Filtrer la navigation (fonction pure partagée avec les tests) : baseline
+  // de rôle OU surcharge explicite enregistrée par l'admin (« chaque
+  // utilisateur suit le niveau d'accès accordé ou enregistré » — ex.
+  // « Gestion Utilisateurs : Consultation » posée à un Responsable de
+  // service), puis le niveau effectif arbitre (AUCUN = masqué). Les niveaux
+  // sont revalidés par useNiveauxEffectifs : un module retiré disparaît du
+  // menu ET de la garde d'URL (clesAutorisees) dès la prochaine navigation,
+  // au retour de visibilité de l'onglet ou au plus tard 60 s.
+  const navItems = useMemo(
+    () => filtrerNavigation(role, niveaux, surcharges),
+    [role, niveaux, surcharges],
+  );
 
   // ─── Vue active résolue depuis l'URL (/?vue=...) ─────────────────────────
   // L'URL est la source de vérité : après F5/Ctrl+R ou partage de lien, le

@@ -30,14 +30,14 @@ import {
   niveauRequis,
   niveauEffectif,
 } from './permissions-utilisateur';
-import { niveauAuMoins } from './modules-permissionnables';
+import { niveauAuMoins, type NiveauPermission } from './modules-permissionnables';
 import {
   peutCreerContrat,
   ROLES_CREATION_CONTRATS,
 } from './contrats-permissions';
 import { RESPONSABLES_ETAPE, DOSSIER_ROLE_TRANSITIONS } from './statuts';
 import { refusPerimetreNominatif } from './espace-travail';
-import { allNavItems } from './navigation-items';
+import { allNavItems, filtrerNavigation } from './navigation-items';
 import { resoudreVue } from './navigation';
 import { DEFAUTS_PAR_ROLE } from './permissions-utilisateur';
 import { resoudrePerimetre } from './data-isolation';
@@ -106,11 +106,13 @@ describe('Règle n° 1 — périmètre DG = RS sur les API de gestion des utilis
 });
 
 describe('Règle n° 1 — visibilité des menus (interface Utilisateurs masquée au RS)', () => {
-  /** Réplique EXACTE du filtre de navigation de src/app/page.tsx. */
-  function menusVisibles(role: string, niveaux: Record<string, string> | null): string[] {
-    return allNavItems
-      .filter(item => item.roles.includes(role) && (niveaux ? niveaux[item.key] !== 'AUCUN' : true))
-      .map(item => item.key);
+  /** Le MÊME filtre que la coque (fonction pure partagée — navigation-items.ts). */
+  function menusVisibles(
+    role: string,
+    niveaux: Record<string, NiveauPermission> | null,
+    surcharges: Record<string, NiveauPermission> | null = null,
+  ): string[] {
+    return filtrerNavigation(role, niveaux, surcharges).map(item => item.key);
   }
 
   it('RS consulte le menu Utilisateurs → Menu masqué', () => {
@@ -134,6 +136,36 @@ describe('Règle n° 1 — visibilité des menus (interface Utilisateurs masqué
   it('la DG voit le menu Utilisateurs (comportement inchangé)', () => {
     expect(menusVisibles('DIRECTION_GENERALE', null)).toContain('utilisateurs');
     expect(menusVisibles('ADMINISTRATEUR', null)).toContain('utilisateurs');
+  });
+
+  it('chaque utilisateur suit le niveau ENREGISTRÉ : surcharge « Consultation » sur Utilisateurs → menu visible pour ce RS', () => {
+    // Décision EXPLICITE de l'administrateur (cas réel : rs-technique,
+    // rs-comptabilite, rs-accueil portent cette surcharge en production).
+    expect(menusVisibles(
+      'RESPONSABLE_SERVICE',
+      { utilisateurs: 'CONSULTATION' },
+      { utilisateurs: 'CONSULTATION' },
+    )).toContain('utilisateurs');
+  });
+
+  it('une surcharge AUCUN sur Utilisateurs ne rend JAMAIS le menu visible (le niveau effectif arbitre)', () => {
+    expect(menusVisibles(
+      'RESPONSABLE_SERVICE',
+      { utilisateurs: 'AUCUN' },
+      { utilisateurs: 'AUCUN' },
+    )).not.toContain('utilisateurs');
+  });
+
+  it('sans surcharge, un héritage non-AUCUN ne suffit PAS à lever le masquage (Règle n° 1 inchangée)', () => {
+    // RS hérite de MODIFICATION sur utilisateurs — sans décision explicite,
+    // le menu reste masqué : seule la surcharge étend l'interface.
+    expect(menusVisibles('RESPONSABLE_SERVICE', { utilisateurs: 'MODIFICATION' }, {}))
+      .not.toContain('utilisateurs');
+  });
+
+  it('surcharge explicite sans niveaux chargés (échec mes-permissions) → aucun menu fantôme', () => {
+    expect(menusVisibles('RESPONSABLE_SERVICE', null, { utilisateurs: 'CONSULTATION' }))
+      .not.toContain('utilisateurs');
   });
 });
 

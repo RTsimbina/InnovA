@@ -6,13 +6,22 @@
  * contrôle 2 : « la visibilité des menus côté frontend » est vérifiée
  * séparément des autorisations API).
  *
- * Deux niveaux de filtrage (src/app/page.tsx) :
+ * Trois niveaux de filtrage (filtrerNavigation, ci-dessous — utilisé par la
+ * coque src/app/page.tsx) :
  *   1. `roles` : liste de rôles autorisés — GARDE DE RÔLE (menu masqué si le
  *      rôle n'y figure pas : ex. « Gestion Utilisateurs » caché au
  *      RESPONSABLE_SERVICE alors que ses autorisations API /api/utilisateurs
  *      existent côté serveur selon la matrice 14/12) ;
- *   2. niveaux EFFECTIFS de la matrice individuelle (mes-permissions) :
- *      module « Aucun accès » = masqué (surcharge individuelle de restriction).
+ *   2. SURCHARGE EXPLICITE : une surcharge enregistrée par l'administrateur
+ *      dans « Accès & Permissions » étend la visibilité d'INTERFACE au-delà
+ *      de la baseline de rôle — « chaque utilisateur suit le niveau d'accès
+ *      accordé ou enregistré par l'administrateur » (ex. « Gestion
+ *      Utilisateurs : Consultation » posée à un Responsable de service :
+ *      le menu devient visible, en lecture seule) ;
+ *   3. niveaux EFFECTIFS de la matrice individuelle (mes-permissions) :
+ *      module « Aucun accès » = masqué (surcharge individuelle de restriction ;
+ *      le niveau effectif reste l'arbitre final, même sur une cellule
+ *      surchargée).
  *
  * MODULE CLIENT : importe lucide-react (composants d'icônes) — NE PAS
  * l'importer depuis le runtime Edge (src/proxy.ts) ni depuis un module pur.
@@ -24,6 +33,7 @@ import {
   Heart, Stethoscope, Building2, Zap, HeartPulse, Shield, Users,
   TrendingUp, Gauge, LifeBuoy, ShieldCheck,
 } from 'lucide-react';
+import type { NiveauPermission } from './modules-permissionnables';
 
 export type View = 'direction' | 'dossiers' | 'technique' | 'comptabilite' | 'import' | 'reporting' | 'ia' | 'chat' | 'portail' | 'assures' | 'prestataires' | 'societes' | 'utilisateurs' | 'permissions' | 'profil' | 'configuration' | 'sante' | 'journal' | 'kpi-collaborateurs' | 'ma-performance' | 'aide';
 
@@ -69,6 +79,9 @@ export const allNavItems: ItemNavigation[] = [
   // le fait que les menus soient cachés ne supprime PAS les autorisations
   // API prévues par la matrice (DG = RS sur /api/utilisateurs) ; c'est la
   // visibilité d'INTERFACE qui est bornée ici, séparément des droits API.
+  // EXCEPTION : une surcharge EXPLICITE de l'administrateur (ex.
+  // « Consultation » posée à un RS précis) rend le menu visible pour ce
+  // compte — filtrerNavigation, niveau 2 — la décision enregistrée suit.
   { key: 'utilisateurs', label: 'Gestion Utilisateurs', icon: Users, section: 'CONFIGURATION', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE'] },
   { key: 'permissions', label: 'Accès & Permissions', icon: ShieldCheck, section: 'CONFIGURATION', roles: ['ADMINISTRATEUR'] },
   { key: 'configuration', label: 'Configuration Bots', icon: Zap, section: 'CONFIGURATION', roles: ['ADMINISTRATEUR'] },
@@ -96,3 +109,40 @@ export const allNavItems: ItemNavigation[] = [
   // chaque module et le glossaire (aucune page d'aide n'existait avant).
   { key: 'aide', label: 'Aide & Prise en main', icon: LifeBuoy, section: 'AIDE', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'] },
 ];
+
+// ─── Filtrage de la navigation (fonction PURE, partagée coque ↔ tests) ───────
+
+/**
+ * Menus visibles pour un rôle, ses niveaux EFFECTIFS et ses surcharges brutes.
+ *
+ * 1. Le niveau effectif arbitre ENFIN : « Aucun accès » = masqué, même sur
+ *    une cellule surchargée (une surcharge AUCUN ne rend jamais visible).
+ * 2. Baseline de rôle (`roles`) : le menu est visible si le rôle y figure.
+ * 3. Décision EXPLICITE de l'administrateur : une surcharge enregistrée dans
+ *    « Accès & Permissions » étend la visibilité d'INTERFACE au-delà de la
+ *    baseline de rôle — « chaque utilisateur suit le niveau d'accès accordé
+ *    ou enregistré » (ex. « Gestion Utilisateurs : Consultation » pour un
+ *    Responsable de service, dont le menu reste masqué tant qu'aucune
+ *    surcharge n'existe — Règle n° 1).
+ *
+ * `niveaux` null (matrice pas encore chargée / échec du premier chargement) :
+ * dégradation contrôlée sur la baseline de rôle seul — les surcharges ne
+ * sont jamais étendues (jamais de menu fantôme ; le hook charge niveaux et
+ * surcharges ENSEMBLE, l'état « surcharge sans niveaux » est de toute façon
+ * impossible).
+ */
+export function filtrerNavigation(
+  role: string | null,
+  niveaux: Record<string, NiveauPermission> | null,
+  surcharges: Record<string, NiveauPermission> | null,
+): ItemNavigation[] {
+  if (!role) return [];
+  return allNavItems.filter(item => {
+    // 1. Le niveau effectif arbitre (« Aucun accès » = masqué).
+    if (niveaux && niveaux[item.key] === 'AUCUN') return false;
+    // 2. Baseline de rôle.
+    if (item.roles.includes(role)) return true;
+    // 3. Décision explicite (matrice chargée requise — jamais de menu fantôme).
+    return niveaux !== null && surcharges !== null && surcharges[item.key] !== undefined;
+  });
+}
