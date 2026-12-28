@@ -8,28 +8,38 @@
  *   - identité chargée par la route : compte (userId) OU gestionnaire du
  *     référentiel sans compte (e.userId ?? e.gestionnaireId) ;
  *   - traités = étapes TRAVAIL fermées dans la période ; en cours = ouvertes ;
- *   - respect = temps actif ≤ objectif du (service, typeDossier) ;
- *   - durées en JOURS (conversion unique pour moyennes/médianes, conversion à
- *     la ligne pour les délais réels).
+ *   - respect = consommation de l'objectif du (service, typeDossier) ≤ 1
+ *     (ère actuelle : temps OUVRE vs cible en jours ouvrés ; ère historique :
+ *     temps actif calendaire vs cible en minutes — cf. kpi-performance) ;
+ *   - durées en JOURS OUVRES (conversion unique pour moyennes/médianes,
+ *     conversion à la ligne pour les délais réels).
  *
  * Distinctions exigées :
  *   - « Délai de traitement » d'une ligne = temps du COLLABORATEUR sur SON
- *     étape (suspensions exclues) — distinct du délai global réception →
- *     clôture du dossier ;
+ *     étape (suspensions exclues, jours ouvrés) — distinct du délai global
+ *     réception → clôture du dossier ;
  *   - un dossier transféré produit une ligne PAR période de responsabilité :
  *     chacun ne voit que la sienne (les indicateurs de la fiche portent sur
  *     les étapes du collaborateur — pas de double comptage).
+ *
+ * Unité d'affichage des cibles : les objectifs de l'ère ACTUELLE s'affichent
+ * en jours ouvrés ; les objectifs de l'ère HISTORIQUE (delaiMinutes) gardent
+ * leur unité d'origine (« cible historique en minutes calendaires ») — jamais
+ * de conversion aveugle qui produirait une valeur artificielle : la limite est
+ * signalée à l'affichage (exigence « signaler cette limite »).
  *
  * Les enrichissements (nom de société, assuré, nombre de retours du dossier,
  * dernière action) sont passés en options — requêtes GROUPÉES faites par la
  * route, jamais une requête par ligne (pas de N+1).
  */
 
-import type { EtapeChargee, ObjectifLigne, PeriodeKpi } from './kpi-performance';
+import type { EtapeChargee, ObjectifLigne, PeriodeKpi, ObjectifEffectif } from './kpi-performance';
+import { tempsActifMs, objectifPour, consommationObjectif, conformeSelonConsommation } from './kpi-performance';
 import {
-  tempsActifMs, joursDepuisPriseEnCharge, objectifPour,
-  jours, moyenneJours, medianeJours, MS_MIN,
-} from './kpi-performance';
+  MoteurJoursOuvres, tempsActifOuvreMinutes, joursOuvres,
+  moyenneJoursOuvres, medianeJoursOuvres, joursOuvresDepuisPriseEnCharge,
+  CALENDRIER_DEFAUT, type CalendrierOuvre,
+} from './jours-ouvres';
 
 /** Étape enrichie du nom du bénéficiaire/assuré (chargé par la route). */
 export type EtapeDetail = EtapeChargee & {
@@ -63,11 +73,15 @@ export interface LigneDossierTraite {
   dateAffectation: string;
   datePriseEnCharge: string | null;
   dateFinTraitement: string;
-  /** Temps du collaborateur sur son étape, en jours. */
-  delaiJours: number;
-  /** Objectif du (service, typeDossier), converti en jours. */
-  delaiCibleJours: number;
-  /** true = dans les délais (temps actif ≤ objectif — règle du moteur). */
+  /** Temps du collaborateur sur son étape, en JOURS OUVRES. */
+  delaiJoursOuvres: number;
+  /** Objectif du (service, typeDossier) — ère actuelle : en jours ouvrés. */
+  delaiCibleJoursOuvres: number | null;
+  /** Objectif ère HISTORIQUE : minutes calendaires (affichage tel quel). */
+  delaiCibleHistoriqueMinutes: number | null;
+  /** Ère de mesure de l'objectif applicable (affichage honnête des cibles). */
+  era: ObjectifEffectif['era'];
+  /** true = dans les délais (consommation ≤ 1 — règle du moteur). */
   respect: boolean;
   /** Retours pour correction du dossier dans la période (tous auteurs). */
   nbRetours: number;
@@ -84,11 +98,18 @@ export interface LigneDossierEnCours {
   service: string;
   dateAffectation: string;
   datePriseEnCharge: string | null;
-  /** Jours écoulés depuis la prise en charge (horloge réelle). */
-  joursEcoules: number;
-  delaiCibleJours: number;
-  /** Jours de retard au-delà de l'objectif (null si dans les délais). */
-  joursRetard: number | null;
+  /** Jours OUVRES écoulés depuis la prise en charge. */
+  joursOuvresEcoules: number;
+  /** Objectif en jours ouvrés (null pour une cible ère historique). */
+  delaiCibleJoursOuvres: number | null;
+  /** Cible ère historique en minutes calendaires (affichage tel quel). */
+  delaiCibleHistoriqueMinutes: number | null;
+  /** Ère de mesure de l'objectif applicable. */
+  era: ObjectifEffectif['era'];
+  /** Dépassement réel de l'objectif (règle du moteur, quelle que soit l'ère). */
+  enRetard: boolean;
+  /** Jours OUVRES de retard au-delà de l'objectif (null si dans les délais ou cible historique). */
+  joursRetardOuvres: number | null;
   statut: string;
   /** Dernière action sur le dossier (tous acteurs) — enrichissement route. */
   derniereAction: string | null;
@@ -105,17 +126,17 @@ export interface LigneIntervention {
   service: string;
   statutAvant: string | null;
   statutApres: string | null;
-  /** Durée passée dans l'étape (temps actif, jours) — null si encore ouverte. */
-  dureeJours: number | null;
+  /** Durée passée dans l'étape (temps actif OUVRÉ, jours ouvrés) — null si encore ouverte. */
+  dureeJoursOuvres: number | null;
   /** Motif du retour ou de la réaffectation, si disponible. */
   motif: string | null;
 }
 
 export interface IndicateursDetail {
-  delaiMoyenJours: number | null;
-  delaiMedianJours: number | null;
-  delaiMinJours: number | null;
-  delaiMaxJours: number | null;
+  delaiMoyenJoursOuvres: number | null;
+  delaiMedianJoursOuvres: number | null;
+  delaiMinJoursOuvres: number | null;
+  delaiMaxJoursOuvres: number | null;
   nbDansLesDelais: number;
   nbHorsDelais: number;
   nbEnRetardActuellement: number;
@@ -138,6 +159,8 @@ export interface OptionsDetail {
   nom?: string;
   finMesure: Date;
   filtres: FiltresDetail;
+  /** Calendrier de travail (jours ouvrés) — chargé par la route depuis la base. */
+  calendrier?: CalendrierOuvre;
   /** Nb de retours pour correction par dossier dans la période (requête groupée). */
   retoursParDossier?: Map<string, number>;
   /** Dernière action sur le dossier (tous acteurs) — requête groupée. */
@@ -200,22 +223,28 @@ export function calculerDetailCollaborateur(
   options: OptionsDetail,
 ): DetailCollaborateur {
   const { finMesure, filtres: f } = options;
+  const cal = options.calendrier ?? CALENDRIER_DEFAUT;
+  const moteur = new MoteurJoursOuvres(cal);
   const retours = options.retoursParDossier ?? new Map<string, number>();
   const dernieresActions = options.derniereActionParDossier ?? new Map<string, { libelle: string; date: string }>();
   const nomsSocietes = options.nomsSocietes ?? new Map<string, string>();
 
   // Temps actif calculé UNE fois par étape (memo — aucune re-computation).
   const actifParEtape = new Map<EtapeDetail, number>();
-  const actifDe = (e: EtapeDetail): number => {
+  const actifOuvreDe = (e: EtapeDetail): number => {
     let a = actifParEtape.get(e);
     if (a === undefined) {
-      a = tempsActifMs(e, e.suspensions, finMesure);
+      a = tempsActifOuvreMinutes(moteur, e, e.suspensions, finMesure);
       actifParEtape.set(e, a);
     }
     return a;
   };
-  const depasseDe = (e: EtapeDetail): boolean =>
-    actifDe(e) > objectifPour(objectifs, e.service, e.dossier.typeDossier) * MS_MIN;
+  const actifCalendaireDe = (e: EtapeDetail): number => tempsActifMs(e, e.suspensions, finMesure);
+  const consoDe = (e: EtapeDetail): number => consommationObjectif(
+    objectifPour(objectifs, e.service, e.dossier.typeDossier), cal,
+    { ouvreMinutes: actifOuvreDe(e), calendaireMs: actifCalendaireDe(e) },
+  );
+  const depasseDe = (e: EtapeDetail): boolean => !conformeSelonConsommation(consoDe(e));
 
   // ─── Dossiers traités : étapes TRAVAIL fermées dans la période ─────────────
   const fermees = etapes.filter((e) => e.type === 'TRAVAIL' && e.dateFin
@@ -236,9 +265,11 @@ export function calculerDetailCollaborateur(
         dateAffectation: iso(e.dateAffectation),
         datePriseEnCharge: e.dateDebut ? iso(e.dateDebut) : null,
         dateFinTraitement: iso(e.dateFin as Date),
-        delaiJours: jours(actifDe(e)),
-        delaiCibleJours: jours(obj * MS_MIN),
-        respect: actifDe(e) <= obj * MS_MIN,
+        delaiJoursOuvres: joursOuvres(actifOuvreDe(e), cal),
+        delaiCibleJoursOuvres: obj.era === 'JOURS_OUVRES' ? obj.delaiJoursOuvres : null,
+        delaiCibleHistoriqueMinutes: obj.era === 'MINUTES' ? obj.delaiMinutes : null,
+        era: obj.era,
+        respect: conformeSelonConsommation(consoDe(e)),
         nbRetours: retours.get(e.dossierId) ?? 0,
         statut: e.dossier.statut,
         donneesManquantes: manquantes,
@@ -255,6 +286,16 @@ export function calculerDetailCollaborateur(
       const manquantes: string[] = [];
       if (!e.dateDebut) manquantes.push('date de prise en charge non renseignée');
       const action = dernieresActions.get(e.dossierId);
+      const retard = depasseDe(e);
+      // Jours ouvrés de retard : ère actuelle uniquement — pour une cible ère
+      // historique (minutes calendaires), la conversion produirait une valeur
+      // artificielle : la limite est signalée (era) au lieu d'être inventée.
+      const joursRetardOuvres = retard && obj.era === 'JOURS_OUVRES'
+        ? joursOuvres(
+            actifOuvreDe(e) - (obj.delaiJoursOuvres ?? 0) * cal.minutesParJourOuvre,
+            cal,
+          )
+        : null;
       return {
         dossierId: e.dossierId,
         numeroDossier: e.dossier.numeroDossier,
@@ -263,16 +304,19 @@ export function calculerDetailCollaborateur(
         service: e.service,
         dateAffectation: iso(e.dateAffectation),
         datePriseEnCharge: e.dateDebut ? iso(e.dateDebut) : null,
-        joursEcoules: joursDepuisPriseEnCharge(e, finMesure),
-        delaiCibleJours: jours(obj * MS_MIN),
-        joursRetard: depasseDe(e) ? jours(actifDe(e) - obj * MS_MIN) : null,
+        joursOuvresEcoules: joursOuvresDepuisPriseEnCharge(moteur, cal, e, finMesure),
+        delaiCibleJoursOuvres: obj.era === 'JOURS_OUVRES' ? obj.delaiJoursOuvres : null,
+        delaiCibleHistoriqueMinutes: obj.era === 'MINUTES' ? obj.delaiMinutes : null,
+        era: obj.era,
+        enRetard: retard,
+        joursRetardOuvres,
         statut: e.dossier.statut,
         derniereAction: action?.libelle ?? null,
         derniereActionDate: action?.date ?? null,
         donneesManquantes: manquantes,
       };
     })
-    .sort((a, b) => (b.joursRetard ?? -1) - (a.joursRetard ?? -1) || b.joursEcoules - a.joursEcoules);
+    .sort((a, b) => (b.joursRetardOuvres ?? -1) - (a.joursRetardOuvres ?? -1) || b.joursOuvresEcoules - a.joursOuvresEcoules);
 
   // ─── Pagination (tableaux indépendants) ────────────────────────────────────
   const pagTraites = paginer(traitesLignes, f.page, f.parPage);
@@ -296,26 +340,28 @@ export function calculerDetailCollaborateur(
       service: e.service,
       statutAvant: e.statutAvant ?? null,
       statutApres: e.statutApres ?? null,
-      dureeJours: e.dateFin ? jours(tempsActifMs(e, e.suspensions, e.dateFin as Date)) : null,
+      dureeJoursOuvres: e.dateFin
+        ? joursOuvres(tempsActifOuvreMinutes(moteur, e, e.suspensions, e.dateFin as Date), cal)
+        : null,
       motif: e.motifRetour ?? e.motifReaffectation ?? null,
     });
     interventionsParDossier[e.dossierId] = liste;
   }
 
   // ─── Indicateurs détaillés (sur les ensembles FILTRÉS, cohérents avec les tableaux) ──
-  const actifsFiltres = fermeesFiltrees.map((e) => actifDe(e));
+  const actifsFiltres = fermeesFiltrees.map((e) => actifOuvreDe(e));
   const statuts = new Map<string, number>();
   for (const e of [...fermeesFiltrees, ...ouvertsFiltres]) {
     statuts.set(e.dossier.statut, (statuts.get(e.dossier.statut) ?? 0) + 1);
   }
   const indicateurs: IndicateursDetail = {
-    delaiMoyenJours: moyenneJours(actifsFiltres),
-    delaiMedianJours: medianeJours(actifsFiltres),
-    delaiMinJours: actifsFiltres.length > 0 ? jours(Math.min(...actifsFiltres)) : null,
-    delaiMaxJours: actifsFiltres.length > 0 ? jours(Math.max(...actifsFiltres)) : null,
+    delaiMoyenJoursOuvres: moyenneJoursOuvres(actifsFiltres, cal),
+    delaiMedianJoursOuvres: medianeJoursOuvres(actifsFiltres, cal),
+    delaiMinJoursOuvres: actifsFiltres.length > 0 ? joursOuvres(Math.min(...actifsFiltres), cal) : null,
+    delaiMaxJoursOuvres: actifsFiltres.length > 0 ? joursOuvres(Math.max(...actifsFiltres), cal) : null,
     nbDansLesDelais: traitesLignes.filter((l) => l.respect).length,
     nbHorsDelais: traitesLignes.filter((l) => !l.respect).length,
-    nbEnRetardActuellement: enCoursLignes.filter((l) => l.joursRetard !== null).length,
+    nbEnRetardActuellement: enCoursLignes.filter((l) => l.enRetard).length,
     nbDossiersRetournes: new Set(
       [...fermeesFiltrees, ...ouvertsFiltres]
         .filter((e) => (retours.get(e.dossierId) ?? 0) > 0)

@@ -10,8 +10,8 @@ import { checkAuth } from '@/lib/authorize';
 import { getUserInfoFromRequest } from '@/lib/audit-log';
 import { contexteKpi, periodeKpiDepuisRequest, paramUrl, serviceResponsableDuCompte, nomsCollaborateurs } from '@/lib/kpi-api';
 import {
-  chargerEtapesPeriode, chargerObjectifs, chargerSeuils, calculerPerformance,
-  calculerAlertes, type FiltresKpi, KpiVolumeEtapesDepasse,
+  chargerEtapesPeriode, chargerObjectifs, chargerSeuils, chargerCalendrier,
+  calculerPerformance, calculerAlertes, type FiltresKpi, KpiVolumeEtapesDepasse,
 } from '@/lib/kpi-performance';
 import { genererExcelKpi, genererPdfKpi } from '@/lib/kpi-export';
 
@@ -38,16 +38,17 @@ export async function GET(request: NextRequest) {
     }
     const filtres: FiltresKpi = service ? { service } : {};
 
-    const [etapes, objectifs, seuils, noms, auditNom] = await Promise.all([
+    const [etapes, objectifs, seuils, noms, auditNom, calendrier] = await Promise.all([
       chargerEtapesPeriode(periode, filtres),
       chargerObjectifs(),
       chargerSeuils(),
       nomsCollaborateurs(),
       getUserInfoFromRequest(request).then((u) => u.nom).catch(() => ''),
+      chargerCalendrier(),
     ]);
 
-    const global = calculerPerformance(etapes, periode, objectifs, { noms });
-    const alertes = calculerAlertes(etapes, periode, objectifs, seuils);
+    const global = calculerPerformance(etapes, periode, objectifs, { noms, calendrier });
+    const alertes = calculerAlertes(etapes, periode, objectifs, seuils, calendrier);
     const donnees = {
       periode: `${periode.debut.toLocaleDateString('fr-FR')} — ${periode.fin.toLocaleDateString('fr-FR')}`,
       generePar: auditNom,

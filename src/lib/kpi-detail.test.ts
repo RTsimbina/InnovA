@@ -17,8 +17,9 @@ const PERIODE: PeriodeKpi = {
   fin: new Date('2026-07-01T00:00:00Z'),
 };
 const OBJECTIFS: ObjectifLigne[] = [
-  { service: 'TECHNIQUE', typeDossier: null, delaiMinutes: 240 },
-  { service: 'ACCUEIL', typeDossier: null, delaiMinutes: 30 },
+  { service: 'TECHNIQUE', typeDossier: null, delaiMinutes: 240, delaiJoursOuvres: null },
+  { service: 'ACCUEIL', typeDossier: null, delaiMinutes: 30, delaiJoursOuvres: null },
+  { service: 'COMPTABILITE', typeDossier: null, delaiMinutes: null, delaiJoursOuvres: 1 },
 ];
 const FIN_MESURE = new Date('2026-07-01T00:00:00Z');
 
@@ -75,13 +76,13 @@ describe('Fiche individuelle — transfert entre deux collaborateurs', () => {
       dateFin: new Date(T0.getTime() + 90 * MIN) });
     const fiche1 = calculerDetailCollaborateur([e1], PERIODE, OBJECTIFS, OPTIONS());
     const fiche2 = calculerDetailCollaborateur([e2], PERIODE, OBJECTIFS, OPTIONS());
-    // Col1 : sa ligne (60 min = 0,04 j), pas celle de col2
+    // Col1 : sa ligne (60 min intra-journée ouvrée = 60/1440 = 0,04 j ouvré), pas celle de col2
     expect(fiche1.traites.total).toBe(1);
-    expect(fiche1.traites.lignes[0].delaiJours).toBe(0.04);
+    expect(fiche1.traites.lignes[0].delaiJoursOuvres).toBe(0.04);
     expect(fiche1.traites.lignes[0].dateAffectation).toBe(T0.toISOString());
-    // Col2 : sa ligne (30 min = 0,02 j)
+    // Col2 : sa ligne (30 min = 0,02 j ouvrés)
     expect(fiche2.traites.total).toBe(1);
-    expect(fiche2.traites.lignes[0].delaiJours).toBe(0.02);
+    expect(fiche2.traites.lignes[0].delaiJoursOuvres).toBe(0.02);
     // Historique de chaque fiche : uniquement ses propres interventions
     expect(fiche1.interventionsParDossier['d1']).toHaveLength(1);
     expect(fiche1.interventionsParDossier['d1'][0].motif).toBe('Congés');
@@ -90,18 +91,32 @@ describe('Fiche individuelle — transfert entre deux collaborateurs', () => {
   });
 });
 
-describe('Fiche individuelle — délais en JOURS', () => {
-  it('délai réel en jours fractionnaires et cible convertie en jours', () => {
+describe('Fiche individuelle — délais en JOURS OUVRES', () => {
+  it('délai réel en jours ouvrés et cible ère HISTORIQUE affichée en minutes (sans conversion)', () => {
     const e = etape({ id: 'e1', dossierId: 'd1', service: 'TECHNIQUE', userId: 'col1',
       dateAffectation: T0, dateDebut: T0, dateFin: new Date(T0.getTime() + 12 * 60 * MIN) });
     const fiche = calculerDetailCollaborateur([e], PERIODE, OBJECTIFS, OPTIONS());
     const l = fiche.traites.lignes[0];
-    expect(l.delaiJours).toBe(0.5);               // 12 h = 0,5 jour
-    expect(l.delaiCibleJours).toBe(0.17);         // objectif 240 min = 0,17 jour
-    expect(l.respect).toBe(false);                // 720 min > 240 min (cible) → dépassé
+    expect(l.delaiJoursOuvres).toBe(0.5);   // 12 h en pleine semaine = 240 min ouvrées = 0,5 j ouvré
+    // Objectif ère historique (240 min calendaires) : la cible reste en minutes,
+    // AUCUNE conversion aveugle en jours ouvrés (limite signalée à l'affichage)
+    expect(l.delaiCibleJoursOuvres).toBeNull();
+    expect(l.delaiCibleHistoriqueMinutes).toBe(240);
+    expect(l.respect).toBe(false);          // 720 min calendaires > 240 min (règle historique)
   });
 
-  it('règle de respect identique au moteur : actif ≤ objectif', () => {
+  it('cible ère ACTUELLE en jours ouvrés (COMPTABILITE 1 j ouvré)', () => {
+    const e = etape({ id: 'e1', dossierId: 'd1', service: 'COMPTABILITE', userId: 'col1',
+      dateAffectation: T0, dateDebut: T0, dateFin: new Date(T0.getTime() + 48 * 60 * MIN) });
+    const fiche = calculerDetailCollaborateur([e], PERIODE, OBJECTIFS, OPTIONS());
+    const l = fiche.traites.lignes[0];
+    expect(l.delaiJoursOuvres).toBe(2);     // 48 h pleine semaine = 2 j ouvrés
+    expect(l.delaiCibleJoursOuvres).toBe(1);
+    expect(l.delaiCibleHistoriqueMinutes).toBeNull();
+    expect(l.respect).toBe(false);          // 2 j ouvrés > cible 1 j ouvré
+  });
+
+  it('règle de respect identique au moteur : consommation ≤ 1', () => {
     const conforme = etape({ id: 'e1', dossierId: 'd1', service: 'TECHNIQUE', userId: 'col1',
       dateAffectation: T0, dateDebut: T0, dateFin: new Date(T0.getTime() + 120 * MIN) }); // 120 ≤ 240
     const depasse = etape({ id: 'e2', dossierId: 'd2', service: 'TECHNIQUE', userId: 'col1',
@@ -112,30 +127,46 @@ describe('Fiche individuelle — délais en JOURS', () => {
     // Indicateurs détaillés cohérents avec les lignes
     expect(fiche.indicateurs.nbDansLesDelais).toBe(1);
     expect(fiche.indicateurs.nbHorsDelais).toBe(1);
-    // min / max / moyen / médian en jours (120 et 300 min)
-    expect(fiche.indicateurs.delaiMinJours).toBe(0.08);   // 120/1440 → 0,08
-    expect(fiche.indicateurs.delaiMaxJours).toBe(0.21);   // 300/1440 = 0,2083 → 0,21
-    expect(fiche.indicateurs.delaiMoyenJours).toBe(0.15); // 210 min → 0,1458 → 0,15
-    expect(fiche.indicateurs.delaiMedianJours).toBe(0.15);
+    // min / max / moyen / médian en jours ouvrés (120 et 300 min intra-journée ouvrée)
+    expect(fiche.indicateurs.delaiMinJoursOuvres).toBe(0.08);  // 120/1440 → 0,08
+    expect(fiche.indicateurs.delaiMaxJoursOuvres).toBe(0.21);  // 300/1440 = 0,2083 → 0,21
+    expect(fiche.indicateurs.delaiMoyenJoursOuvres).toBe(0.15); // 210/1440 = 0,1458 → 0,15
+    expect(fiche.indicateurs.delaiMedianJoursOuvres).toBe(0.15);
   });
 });
 
 describe('Fiche individuelle — dossiers en cours', () => {
-  it('jours écoulés, jours de retard et dernière action', () => {
-    const ouverte = etape({ id: 'e1', dossierId: 'd1', service: 'TECHNIQUE', userId: 'col1',
-      dateAffectation: T0, dateDebut: T0, dateFin: null, statut: 'EN_ANALYSE' });
-    const finMesure = new Date(T0.getTime() + 36 * 60 * MIN); // 36 h plus tard
+  it('jours ouvrés écoulés, jours de retard (ère actuelle) et dernière action', () => {
+    const ouverte = etape({ id: 'e1', dossierId: 'd1', service: 'COMPTABILITE', userId: 'col1',
+      dateAffectation: T0, dateDebut: T0, dateFin: null, statut: 'EN_PAIEMENT' });
+    const finMesure = new Date(T0.getTime() + 36 * 60 * MIN); // 36 h plus tard (pleine semaine)
     const fiche = calculerDetailCollaborateur([ouverte], PERIODE, OBJECTIFS, {
       nom: 'Test', finMesure,
       filtres: { page: 1, pageEnCours: 1, parPage: 20 },
-      derniereActionParDossier: new Map([['d1', { libelle: 'Traitement — TECHNIQUE (EN_ANALYSE)', date: finMesure.toISOString() }]]),
+      derniereActionParDossier: new Map([['d1', { libelle: 'Traitement — COMPTABILITE (EN_PAIEMENT)', date: finMesure.toISOString() }]]),
     });
     const l = fiche.enCours.lignes[0];
-    expect(l.joursEcoules).toBe(1.5);   // 36 h = 1,5 jour écoulé
-    expect(l.joursRetard).toBe(1.33);   // 36 h − 4 h cible = 32 h = 1,33 j
-    expect(l.statut).toBe('EN_ANALYSE');
-    expect(l.derniereAction).toBe('Traitement — TECHNIQUE (EN_ANALYSE)');
+    expect(l.joursOuvresEcoules).toBe(1.5);  // 36 h = 1,5 j ouvrés écoulés (720/480)
+    expect(l.joursRetardOuvres).toBe(0.5);   // 1,5 − cible 1 j ouvré = 0,5 j ouvré de retard
+    expect(l.enRetard).toBe(true);
+    expect(l.statut).toBe('EN_PAIEMENT');
+    expect(l.derniereAction).toBe('Traitement — COMPTABILITE (EN_PAIEMENT)');
     expect(fiche.indicateurs.nbEnRetardActuellement).toBe(1);
+  });
+
+  it('cible ère HISTORIQUE : retard signalé sans jours artificiels (limite affichée)', () => {
+    const ouverte = etape({ id: 'e1', dossierId: 'd1', service: 'TECHNIQUE', userId: 'col1',
+      dateAffectation: T0, dateDebut: T0, dateFin: null, statut: 'EN_ANALYSE' });
+    const finMesure = new Date(T0.getTime() + 36 * 60 * MIN);
+    const fiche = calculerDetailCollaborateur([ouverte], PERIODE, OBJECTIFS, {
+      nom: 'Test', finMesure, filtres: { page: 1, pageEnCours: 1, parPage: 20 },
+    });
+    const l = fiche.enCours.lignes[0];
+    expect(l.delaiCibleHistoriqueMinutes).toBe(240);
+    expect(l.delaiCibleJoursOuvres).toBeNull();
+    // Dépassé (360 min calendaires > 240) mais PAS de jours de retard convertis
+    expect(l.enRetard).toBe(true);
+    expect(l.joursRetardOuvres).toBeNull();
   });
 });
 

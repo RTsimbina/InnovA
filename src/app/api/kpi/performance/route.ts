@@ -12,8 +12,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { checkAuth } from '@/lib/authorize';
 import { contexteKpi, periodeKpiDepuisRequest, paramUrl, serviceResponsableDuCompte, nomsCollaborateurs } from '@/lib/kpi-api';
 import {
-  chargerEtapesPeriode, chargerObjectifs, chargerSeuils, calculerPerformance,
-  calculerAlertes, resoudrePerimetreKpi, type FiltresKpi, KpiVolumeEtapesDepasse,
+  chargerEtapesPeriode, chargerObjectifs, chargerSeuils, chargerCalendrier,
+  calculerPerformance, calculerAlertes, resoudrePerimetreKpi, type FiltresKpi,
+  KpiVolumeEtapesDepasse,
 } from '@/lib/kpi-performance';
 
 export async function GET(request: NextRequest) {
@@ -50,15 +51,16 @@ export async function GET(request: NextRequest) {
     if (typeDossier) filtres.typeDossier = typeDossier;
     if (statut) filtres.statut = statut;
 
-    const [etapes, objectifs, seuils, noms] = await Promise.all([
+    const [etapes, objectifs, seuils, noms, calendrier] = await Promise.all([
       chargerEtapesPeriode(periode, filtres),
       chargerObjectifs(),
       chargerSeuils(),
       nomsCollaborateurs(),
+      chargerCalendrier(),
     ]);
 
-    const performance = calculerPerformance(etapes, periode, objectifs, { noms });
-    const alertes = calculerAlertes(etapes, periode, objectifs, seuils);
+    const performance = calculerPerformance(etapes, periode, objectifs, { noms, calendrier });
+    const alertes = calculerAlertes(etapes, periode, objectifs, seuils, calendrier);
 
     return NextResponse.json({
       periode: { debut: periode.debut.toISOString(), fin: periode.fin.toISOString() },

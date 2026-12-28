@@ -22,14 +22,18 @@ vi.mock('@/lib/email', () => ({
 const envoyerCourriel = vi.fn();
 vi.mock('@/lib/mail', () => ({ envoyerCourriel: (...a: unknown[]) => envoyerCourriel(...a) }));
 
-// Moteur KPI : calculs réels, lectures DB simulées (étapes injectées par test).
+// Moteur KPI : calculs réels, lectures DB simulées (étapes et objectifs
+// injectés par test). Les objectifs injectés ci-dessous sont de l'ère
+// HISTORIQUE (minutes calendaires) : la comparaison reste en minutes —
+// exactement la règle du moteur pour les versions antérieures à la bascule.
 let etapesInjectees: unknown[] = [];
+let objectifsInjectes: unknown[] = [];
 vi.mock('./kpi-performance', async (importOriginal) => {
   const reel = await importOriginal<typeof import('./kpi-performance')>();
   return {
     ...reel,
     chargerEtapesPeriode: vi.fn(async () => etapesInjectees),
-    chargerObjectifs: vi.fn(async () => []),
+    chargerObjectifs: vi.fn(async () => objectifsInjectes),
     chargerSeuils: vi.fn(async () => []),
   };
 });
@@ -40,7 +44,13 @@ import {
 } from './kpi-alertes-email';
 import type { EtapeChargee } from './kpi-performance';
 
-// ─── Fabrique d'étape (TRAVAIL ouverte, 4 h actives sur un objectif de 30 min) ─
+// ─── Fabrique d'étape (TRAVAIL ouverte, 4 h actives sur un objectif ère
+// ── historique de 30 minutes calendaires — dépassement garanti) ───────────
+
+const OBJECTIF_ERE_MINUTES = [
+  { service: 'ACCUEIL', typeDossier: null, delaiMinutes: 30, delaiJoursOuvres: null },
+  { service: 'TECHNIQUE', typeDossier: null, delaiMinutes: 240, delaiJoursOuvres: null },
+];
 
 function etapeDepassee(service: string, numero: string): EtapeChargee {
   const dateAffectation = new Date(Date.now() - 4 * 3_600_000);
@@ -64,6 +74,7 @@ beforeEach(() => {
   getEmailRapportDestinataire.mockResolvedValue(null);
   envoyerCourriel.mockResolvedValue({ accepte: true, envoi: { livraison: { ok: true } } });
   etapesInjectees = [];
+  objectifsInjectes = [];
   delete process.env.KPI_ALERTES_EMAIL;
 });
 afterEach(() => { delete process.env.KPI_ALERTES_EMAIL; });
@@ -126,6 +137,7 @@ describe('R5 — anti-abus du digest', () => {
   it('sans destinataire → SANS_DESTINATAIRE, aucun envoi', async () => {
     findManyUtilisateurs.mockResolvedValue([]);
     getEmailRapportDestinataire.mockResolvedValue(null);
+    objectifsInjectes = OBJECTIF_ERE_MINUTES;
     etapesInjectees = [etapeDepassee('ACCUEIL', 'D-001')];
     const r = await envoyerDigestAlertesKpi();
     expect(r.motif).toBe('SANS_DESTINATAIRE');
@@ -133,6 +145,7 @@ describe('R5 — anti-abus du digest', () => {
   });
 
   it('alerte active → UN seul message agrégé (catégorie ALERTE_KPI)', async () => {
+    objectifsInjectes = OBJECTIF_ERE_MINUTES;
     etapesInjectees = [etapeDepassee('ACCUEIL', 'D-001'), etapeDepassee('TECHNIQUE', 'D-002')];
     const r = await envoyerDigestAlertesKpi();
     expect(r.envoye).toBe(true);
@@ -146,6 +159,7 @@ describe('R5 — anti-abus du digest', () => {
 
   it('échec d\u2019envoi → envoye=false + erreur rapportée (le cron journalise)', async () => {
     envoyerCourriel.mockResolvedValue({ accepte: false, motif: 'QUOTA' });
+    objectifsInjectes = OBJECTIF_ERE_MINUTES;
     etapesInjectees = [etapeDepassee('ACCUEIL', 'D-001')];
     const r = await envoyerDigestAlertesKpi();
     expect(r.envoye).toBe(false);
@@ -160,7 +174,7 @@ describe('R5 — contenu du digest HTML', () => {
     const html = genererHtmlAlertesKpi(periode, {
       dossiersProches: [],
       dossiersDepasses: [
-        { dossierId: 'd1', numeroDossier: 'REC-2026-0001', service: 'ACCUEIL', pourcentageObjectif: 420, joursEcoules: 3.5 },
+        { dossierId: 'd1', numeroDossier: 'REC-2026-0001', service: 'ACCUEIL', pourcentageObjectif: 420, joursOuvresEcoules: 3.5 },
       ],
       accumulations: [],
       degradations: [],

@@ -10,7 +10,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { checkAuth } from '@/lib/authorize';
 import { contexteKpi, periodeKpiDepuisRequest, paramUrl, serviceResponsableDuCompte } from '@/lib/kpi-api';
 import {
-  chargerEtapesPeriode, chargerObjectifs, chargerSeuils, calculerAlertes, KpiVolumeEtapesDepasse,
+  chargerEtapesPeriode, chargerObjectifs, chargerSeuils, chargerCalendrier,
+  calculerAlertes, KpiVolumeEtapesDepasse,
 } from '@/lib/kpi-performance';
 
 export async function GET(request: NextRequest) {
@@ -31,12 +32,13 @@ export async function GET(request: NextRequest) {
       service = serviceCompte;
     }
 
-    const [etapes, objectifs, seuils] = await Promise.all([
+    const [etapes, objectifs, seuils, calendrier] = await Promise.all([
       chargerEtapesPeriode(periode, service ? { service } : {}),
       chargerObjectifs(),
       chargerSeuils(),
+      chargerCalendrier(),
     ]);
-    const alertes = calculerAlertes(etapes, periode, objectifs, seuils);
+    const alertes = calculerAlertes(etapes, periode, objectifs, seuils, calendrier);
     return NextResponse.json({ periode: { debut: periode.debut.toISOString(), fin: periode.fin.toISOString() }, alertes });
   } catch (e) {
     if (e instanceof KpiVolumeEtapesDepasse) {

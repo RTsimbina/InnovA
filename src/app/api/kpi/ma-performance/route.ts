@@ -10,9 +10,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { checkAuth } from '@/lib/authorize';
 import { contexteKpi, periodeKpiDepuisRequest } from '@/lib/kpi-api';
 import {
-  chargerEtapesPeriode, chargerObjectifs, calculerPerformance, tempsActifMs,
-  objectifPour, joursDepuisPriseEnCharge, type FiltresKpi, KpiVolumeEtapesDepasse,
+  chargerEtapesPeriode, chargerObjectifs, chargerCalendrier, calculerPerformance,
+  consommationObjectif, conformeSelonConsommation, tempsActifMs, objectifPour,
+  type FiltresKpi, KpiVolumeEtapesDepasse,
 } from '@/lib/kpi-performance';
+import { MoteurJoursOuvres, tempsActifOuvreMinutes, joursOuvresDepuisPriseEnCharge } from '@/lib/jours-ouvres';
 import { db } from '@/lib/db';
 
 export async function GET(request: NextRequest) {
@@ -27,8 +29,11 @@ export async function GET(request: NextRequest) {
 
     // L'userId du JWT ÉCRASE tout paramètre (anti-usurpation, testé).
     const filtres: FiltresKpi = { userId };
-    const etapes = await chargerEtapesPeriode(periode, filtres);
-    const objectifs = await chargerObjectifs();
+    const [etapes, objectifs, calendrier] = await Promise.all([
+      chargerEtapesPeriode(periode, filtres),
+      chargerObjectifs(),
+      chargerCalendrier(),
+    ]);
     const moi = await db.utilisateur.findUnique({
       where: { id: userId },
       select: { nom: true, role: true },
@@ -36,26 +41,34 @@ export async function GET(request: NextRequest) {
 
     const performance = calculerPerformance(etapes, periode, objectifs, {
       noms: new Map([[userId, moi?.nom ?? '']]),
+      calendrier,
     });
     const mesKpis = performance.parCollaborateur.find((k) => k.userId === userId) ?? null;
 
     // Dossiers nécessitant une attention particulière : mes étapes ouvertes
     // proches ou au-delà de l'objectif, triées par dépassement décroissant.
     const finMesure = new Date(Math.min(periode.fin.getTime(), Date.now()));
+    const moteur = new MoteurJoursOuvres(calendrier);
     const attention = etapes
       .filter((e) => e.type === 'TRAVAIL' && !e.dateFin)
       .map((e) => {
         const obj = objectifPour(objectifs, e.service, e.dossier.typeDossier);
-        const pct = obj > 0 ? Math.round((tempsActifMs(e, e.suspensions, finMesure) / (obj * 60_000)) * 100) : 0;
+        // Consommation d'objectif ère-compatible (jours ouvrés ou minutes
+        // historiques — cf. moteur) : même règle que les alertes du module.
+        const conso = consommationObjectif(obj, calendrier, {
+          ouvreMinutes: tempsActifOuvreMinutes(moteur, e, e.suspensions, finMesure),
+          calendaireMs: tempsActifMs(e, e.suspensions, finMesure),
+        });
+        const pct = conso > 0 ? Math.round(conso * 100) : 0;
         return {
           dossierId: e.dossier.id,
           numeroDossier: e.dossier.numeroDossier,
           service: e.service,
           pourcentageObjectif: pct,
-          // Jours écoulés depuis la prise en charge (dossier en cours) —
-          // même unité que tous les délais du module : le jour.
-          joursEcoules: joursDepuisPriseEnCharge(e, finMesure),
-          enRetard: pct >= 100,
+          // Jours OUVRES écoulés depuis la prise en charge (dossier en cours)
+          // — même unité que tous les délais du module : le jour ouvré.
+          joursOuvresEcoules: joursOuvresDepuisPriseEnCharge(moteur, calendrier, e, finMesure),
+          enRetard: conformeSelonConsommation(conso) === false,
         };
       })
       .filter((x) => x.pourcentageObjectif >= 80)

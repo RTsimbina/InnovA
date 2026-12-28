@@ -40,19 +40,23 @@ function transitions(dossier: { historique: string }): EntreeHistorique[] {
 }
 
 async function seedReferentiel(): Promise<void> {
+  // Délais cibles de RÉFÉRENCE en JOURS OUVRES (décision métier 28/12/2026) :
+  // ACCUEIL 1 j, COMPTABILITE 1 j, CONTROLE_MEDICAL 2 j, TECHNIQUE 2 j.
+  // Aucune conversion des versions existantes (ère minutes conservée telle
+  // quelle) : ce seed ne s'applique qu'en l'ABSENCE d'objectif en vigueur.
   const objectifs = [
-    { service: 'ACCUEIL', delaiMinutes: 30 },
-    { service: 'TECHNIQUE', delaiMinutes: 240 },
-    { service: 'CONTROLE_MEDICAL', delaiMinutes: 240 },
-    { service: 'COMPTABILITE', delaiMinutes: 120 },
+    { service: 'ACCUEIL', delaiJoursOuvres: 1 },
+    { service: 'TECHNIQUE', delaiJoursOuvres: 2 },
+    { service: 'CONTROLE_MEDICAL', delaiJoursOuvres: 2 },
+    { service: 'COMPTABILITE', delaiJoursOuvres: 1 },
   ];
   for (const o of objectifs) {
     const existant = await db.objectifDelai.findFirst({ where: { service: o.service, typeDossier: null, valideAu: null } });
     if (!existant) {
       await db.objectifDelai.create({
-        data: { service: o.service, typeDossier: null, delaiMinutes: o.delaiMinutes, motif: 'Valeurs initiales (exemples configurables, décision métier requise)', creeParId: (await db.utilisateur.findFirst({ where: { role: 'ADMINISTRATEUR' } }))?.id ?? '' },
+        data: { service: o.service, typeDossier: null, delaiJoursOuvres: o.delaiJoursOuvres, delaiMinutes: null, motif: 'Valeurs de référence en jours ouvrés (exemples configurables, décision métier requise)', creeParId: (await db.utilisateur.findFirst({ where: { role: 'ADMINISTRATEUR' } }))?.id ?? '' },
       });
-      console.log(`Objectif semé : ${o.service} = ${o.delaiMinutes} min`);
+      console.log(`Objectif semé : ${o.service} = ${o.delaiJoursOuvres} jour(s) ouvrés`);
     }
   }
   const seuils = [

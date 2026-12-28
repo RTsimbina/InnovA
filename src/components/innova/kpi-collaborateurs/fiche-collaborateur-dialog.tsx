@@ -47,8 +47,9 @@ interface LigneTraite {
   dateAffectation: string;
   datePriseEnCharge: string | null;
   dateFinTraitement: string;
-  delaiJours: number;
-  delaiCibleJours: number;
+  delaiJoursOuvres: number;
+  delaiCibleJoursOuvres: number | null;
+  delaiCibleHistoriqueMinutes: number | null;
   respect: boolean;
   nbRetours: number;
   statut: string;
@@ -63,9 +64,11 @@ interface LigneEnCours {
   service: string;
   dateAffectation: string;
   datePriseEnCharge: string | null;
-  joursEcoules: number;
-  delaiCibleJours: number;
-  joursRetard: number | null;
+  joursOuvresEcoules: number;
+  delaiCibleJoursOuvres: number | null;
+  delaiCibleHistoriqueMinutes: number | null;
+  enRetard: boolean;
+  joursRetardOuvres: number | null;
   statut: string;
   derniereAction: string | null;
   derniereActionDate: string | null;
@@ -78,7 +81,7 @@ interface Intervention {
   service: string;
   statutAvant: string | null;
   statutApres: string | null;
-  dureeJours: number | null;
+  dureeJoursOuvres: number | null;
   motif: string | null;
 }
 
@@ -89,10 +92,10 @@ interface FicheResponse {
   detail: {
     identite: { nom: string | null; services: string[] };
     indicateurs: {
-      delaiMoyenJours: number | null;
-      delaiMedianJours: number | null;
-      delaiMinJours: number | null;
-      delaiMaxJours: number | null;
+      delaiMoyenJoursOuvres: number | null;
+      delaiMedianJoursOuvres: number | null;
+      delaiMinJoursOuvres: number | null;
+      delaiMaxJoursOuvres: number | null;
       nbDansLesDelais: number;
       nbHorsDelais: number;
       nbEnRetardActuellement: number;
@@ -106,10 +109,20 @@ interface FicheResponse {
   };
 }
 
-// ─── Formatage (jours — unité homogène du module — dates fr) ──────────────────
+// ─── Formatage (JOURS OUVRES — unité homogène du module — dates fr) ──────────────
 
 const fmtJours = (v: number | null) =>
-  v === null ? '—' : `${v.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ${v > 1 ? 'jours' : 'jour'}`;
+  v === null ? '—' : `${v.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ${v > 1 ? 'jours ouvrés' : 'jour ouvré'}`;
+/** Cible ère-compatible : jours ouvrés (ère actuelle) ou minutes historiques affichées telles quelles. */
+const fmtCible = (l: { delaiCibleJoursOuvres: number | null; delaiCibleHistoriqueMinutes: number | null }) => {
+  if (l.delaiCibleJoursOuvres !== null && l.delaiCibleJoursOuvres !== undefined) {
+    return `${l.delaiCibleJoursOuvres.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} j ouvré${l.delaiCibleJoursOuvres > 1 ? 's' : ''}`;
+  }
+  if (l.delaiCibleHistoriqueMinutes !== null && l.delaiCibleHistoriqueMinutes !== undefined) {
+    return `${l.delaiCibleHistoriqueMinutes} min (historique)`;
+  }
+  return '—';
+};
 const fmtNb = (v: number | null) => (v === null ? '—' : v.toLocaleString('fr-FR'));
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('fr-FR');
 const fmtDateHeure = (iso: string) => new Date(iso).toLocaleString('fr-FR', {
@@ -246,21 +259,21 @@ export function FicheCollaborateurDialog({
                 <div>En retard : <span className="font-medium text-red-600 dark:text-red-400">{fmtNb(k?.enRetard ?? 0)}</span></div>
                 <div>Respect des délais : <span className="font-medium">{k?.tauxRespectDelais === null || k?.tauxRespectDelais === undefined ? '—' : `${k.tauxRespectDelais.toFixed(1)} %`}</span></div>
                 <div>Retours correction : <span className="font-medium">{k?.tauxRetourCorrection === null || k?.tauxRetourCorrection === undefined ? '—' : `${k.tauxRetourCorrection.toFixed(1)} %`}</span></div>
-                <div>Prise en charge moy. : <span className="font-medium">{fmtJours(k?.delaiMoyenPriseEnChargeJours ?? null)}</span></div>
+                <div>Prise en charge moy. : <span className="font-medium">{fmtJours(k?.delaiMoyenPriseEnChargeJoursOuvres ?? null)}</span></div>
               </CardContent>
             </Card>
 
-            {/* ─── 4. Indicateurs détaillés (jours uniquement) ─── */}
+            {/* ─── 4. Indicateurs détaillés (jours ouvrés uniquement) ─── */}
             <Card>
               <CardHeader className="pb-2">
-                <CardTitle className="text-sm font-medium">Indicateurs détaillés (durées en jours)</CardTitle>
+                <CardTitle className="text-sm font-medium">Indicateurs détaillés (durées en jours ouvrés)</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-                  <div>Délai moyen : <span className="font-medium">{fmtJours(ind?.delaiMoyenJours ?? null)}</span></div>
-                  <div>Délai médian : <span className="font-medium">{fmtJours(ind?.delaiMedianJours ?? null)}</span></div>
-                  <div>Délai le plus court : <span className="font-medium">{fmtJours(ind?.delaiMinJours ?? null)}</span></div>
-                  <div>Délai le plus long : <span className="font-medium">{fmtJours(ind?.delaiMaxJours ?? null)}</span></div>
+                  <div>Délai moyen : <span className="font-medium">{fmtJours(ind?.delaiMoyenJoursOuvres ?? null)}</span></div>
+                  <div>Délai médian : <span className="font-medium">{fmtJours(ind?.delaiMedianJoursOuvres ?? null)}</span></div>
+                  <div>Délai le plus court : <span className="font-medium">{fmtJours(ind?.delaiMinJoursOuvres ?? null)}</span></div>
+                  <div>Délai le plus long : <span className="font-medium">{fmtJours(ind?.delaiMaxJoursOuvres ?? null)}</span></div>
                   <div>Traités dans les délais : <span className="font-medium text-emerald-600 dark:text-emerald-400">{fmtNb(ind?.nbDansLesDelais ?? 0)}</span></div>
                   <div>Traités hors délais : <span className="font-medium text-red-600 dark:text-red-400">{fmtNb(ind?.nbHorsDelais ?? 0)}</span></div>
                   <div>En retard actuellement : <span className="font-medium text-red-600 dark:text-red-400">{fmtNb(ind?.nbEnRetardActuellement ?? 0)}</span></div>
@@ -339,8 +352,8 @@ export function FicheCollaborateurDialog({
                         <th className="pb-2 font-medium">Affectation</th>
                         <th className="pb-2 font-medium">Prise en charge</th>
                         <th className="pb-2 font-medium">Fin traitement</th>
-                        <th className="pb-2 font-medium text-right">Délai (jours)</th>
-                        <th className="pb-2 font-medium text-right">Cible (jours)</th>
+                        <th className="pb-2 font-medium text-right">Délai (j ouvrés)</th>
+                        <th className="pb-2 font-medium text-right">Cible</th>
                         <th className="pb-2 font-medium text-right">Respect</th>
                         <th className="pb-2 font-medium text-right">Retours</th>
                         <th className="pb-2 font-medium">Statut</th>
@@ -366,7 +379,7 @@ export function FicheCollaborateurDialog({
                   onChange={setPage}
                 />
                 <p className="mt-2 text-xs text-muted-foreground">
-                  Délai = temps du collaborateur sur son étape (suspensions exclues) — distinct du délai global du dossier. Un dossier transféré apparaît une fois par période de responsabilité.
+                  Délai = temps du collaborateur sur son étape en jours ouvrés (week-ends, jours fériés non travaillés et suspensions exclus) — distinct du délai global du dossier. Un dossier transféré apparaît une fois par période de responsabilité. Les cibles marquées « historique » sont en minutes calendaires (objectifs antérieurs à la bascule jours ouvrés) et restent évaluées dans leur unité d&apos;origine.
                 </p>
               </CardContent>
             </Card>
@@ -387,8 +400,8 @@ export function FicheCollaborateurDialog({
                         <th className="pb-2 font-medium">Référence</th>
                         <th className="pb-2 font-medium">Société</th>
                         <th className="pb-2 font-medium">Affectation / prise en charge</th>
-                        <th className="pb-2 font-medium text-right">Jours écoulés</th>
-                        <th className="pb-2 font-medium text-right">Cible (jours)</th>
+                        <th className="pb-2 font-medium text-right">Jours ouvrés écoulés</th>
+                        <th className="pb-2 font-medium text-right">Cible</th>
                         <th className="pb-2 font-medium text-right">Jours de retard</th>
                         <th className="pb-2 font-medium">Statut</th>
                         <th className="pb-2 font-medium">Dernière action</th>
@@ -417,10 +430,10 @@ export function FicheCollaborateurDialog({
                                 {fmtDate(l.dateAffectation)}
                                 {l.datePriseEnCharge && <span className="text-muted-foreground"> / {fmtDate(l.datePriseEnCharge)}</span>}
                               </td>
-                              <td className="py-2 text-right">{fmtJours(l.joursEcoules)}</td>
-                              <td className="py-2 text-right">{fmtJours(l.delaiCibleJours)}</td>
-                              <td className={`py-2 text-right ${l.joursRetard !== null ? 'text-red-600 dark:text-red-400 font-medium' : ''}`}>
-                                {l.joursRetard === null ? '—' : fmtJours(l.joursRetard)}
+                              <td className="py-2 text-right">{fmtJours(l.joursOuvresEcoules)}</td>
+                              <td className="py-2 text-right">{fmtCible(l)}</td>
+                              <td className={`py-2 text-right ${l.joursRetardOuvres !== null ? 'text-red-600 dark:text-red-400 font-medium' : ''}`}>
+                                {l.joursRetardOuvres === null ? '—' : fmtJours(l.joursRetardOuvres)}
                               </td>
                               <td className="py-2"><Badge variant="outline">{labelStatut(l.statut)}</Badge></td>
                               <td className="py-2 text-xs">
@@ -446,7 +459,7 @@ export function FicheCollaborateurDialog({
                   onChange={setPageEnCours}
                 />
                 <p className="mt-2 text-xs text-muted-foreground">
-                  Jours écoulés = horloge réelle depuis la prise en charge (date d&apos;affectation à défaut).
+                  Jours ouvrés écoulés = temps ouvré depuis la prise en charge (week-ends et jours fériés non travaillés exclus ; date d&apos;affectation à défaut).
                 </p>
               </CardContent>
             </Card>
@@ -493,8 +506,8 @@ function FragmentTraite({
         <td className="py-2">{fmtDateHeure(ligne.dateAffectation)}</td>
         <td className="py-2">{ligne.datePriseEnCharge ? fmtDateHeure(ligne.datePriseEnCharge) : '—'}</td>
         <td className="py-2">{fmtDateHeure(ligne.dateFinTraitement)}</td>
-        <td className="py-2 text-right">{fmtJours(ligne.delaiJours)}</td>
-        <td className="py-2 text-right">{fmtJours(ligne.delaiCibleJours)}</td>
+        <td className="py-2 text-right">{fmtJours(ligne.delaiJoursOuvres)}</td>
+        <td className="py-2 text-right">{fmtCible(ligne)}</td>
         <td className="py-2 text-right">
           <Badge variant="outline" className={ligne.respect
             ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
@@ -533,7 +546,7 @@ function HistoriqueListe({ interventions }: { interventions: Intervention[] }) {
           <span>
             {i.statutAvant ?? '—'} → {i.statutApres ?? '—'}
           </span>
-          <span className="text-muted-foreground">durée : {i.dureeJours === null ? 'en cours' : fmtJours(i.dureeJours)}</span>
+          <span className="text-muted-foreground">durée : {i.dureeJoursOuvres === null ? 'en cours' : fmtJours(i.dureeJoursOuvres)}</span>
           {i.motif && <span className="text-amber-700 dark:text-amber-300">motif : {i.motif}</span>}
         </div>
       ))}

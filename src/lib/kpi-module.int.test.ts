@@ -27,11 +27,12 @@ import {
   enregistrerRetourCorrection, ouvrirEtapeControleMedical, fermerEtapeControleMedical,
 } from '@/lib/kpi-etapes';
 import {
-  chargerEtapesPeriode, chargerObjectifs, chargerSeuils, calculerPerformance,
-  calculerAlertes, objectifPour,
+  chargerEtapesPeriode, chargerObjectifs, chargerSeuils, chargerCalendrier,
+  calculerPerformance, calculerAlertes, objectifPour,
 } from '@/lib/kpi-performance';
 import { genererExcelKpi } from '@/lib/kpi-export';
 import { calculerDetailCollaborateur, type EtapeDetail } from '@/lib/kpi-detail';
+import { MoteurJoursOuvres } from './jours-ouvres';
 
 const URL_RECETTE = process.env.DATABASE_URL_RECETTE ?? process.env.DATABASE_URL;
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: URL_RECETTE }) });
@@ -201,13 +202,15 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
     expect(fiche.traites.total).toBeGreaterThanOrEqual(1);
     expect(fiche.traites.lignes.some((l) => l.dossierId === D1)).toBe(true);
     const ligne = fiche.traites.lignes.find((l) => l.dossierId === D1)!;
-    // Délai en JOURS (0,xx j pour un traitement de quelques minutes)
-    expect(ligne.delaiJours).toBeLessThan(1);
-    expect(ligne.delaiCibleJours).toBeLessThan(1); // cible 30 min = 0,02 j
+    // Délai en JOURS OUVRES (0,xx j ouvré pour un traitement de quelques minutes)
+    expect(ligne.delaiJoursOuvres).toBeLessThan(1);
+    // Cible ACCUEIL ère historique (30 min calendaires) : affichée SANS conversion
+    expect(ligne.delaiCibleJoursOuvres).toBeNull();
+    expect(ligne.delaiCibleHistoriqueMinutes).toBe(30);
     expect(ligne.societe).toBe('Recette KPI Intégration');
     // Historique : les interventions de COL1 sur D1 (traitement + retour éventuel)
     expect(fiche.interventionsParDossier[D1].length).toBeGreaterThanOrEqual(1);
-    expect(fiche.interventionsParDossier[D1].every((i) => i.dureeJours === null || i.dureeJours < 1)).toBe(true);
+    expect(fiche.interventionsParDossier[D1].every((i) => i.dureeJoursOuvres === null || i.dureeJoursOuvres < 1)).toBe(true);
   }, 30000);
 
   it('alertes : dossier dépassant son délai cible détecté', async () => {
@@ -267,13 +270,77 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
     const historique = await db.objectifDelai.findMany({ where: { service: 'TECHNIQUE', valideAu: { not: null } } });
     expect(historique.length).toBeGreaterThanOrEqual(1);
     expect(await db.objectifDelai.count({ where: { id: nouvelle.id, valideAu: null } })).toBe(1);
-    expect(objectifPour([{ service: 'TECHNIQUE', typeDossier: null, delaiMinutes: 180 }], 'TECHNIQUE', 'CONSULTATION')).toBe(180);
+    const effet = objectifPour([{ service: 'TECHNIQUE', typeDossier: null, delaiMinutes: 180, delaiJoursOuvres: null }], 'TECHNIQUE', 'CONSULTATION');
+    expect(effet.era).toBe('MINUTES');
+    expect(effet.delaiMinutes).toBe(180);
     // Journal immuable : la ligne d'audit existe
     const audit = await db.historiqueParametre.findFirst({
       where: { entite: 'ObjectifDelai', entiteId: nouvelle.id, champ: 'delaiMinutes' },
     });
     expect(audit).not.toBeNull();
     expect(audit?.nouvelleValeur).toContain('180');
+  }, 30000);
+
+  it('bascule jours ouvrés : création d’un objectif ère ACTUELLE (versionnage + journal + era)', async () => {
+    const request = new Request('http://localhost/api/kpi/objectifs', {
+      method: 'POST', headers: { 'user-agent': 'vitest-int' },
+    });
+    const precedente = await db.objectifDelai.findFirst({ where: { service: 'COMPTABILITE', typeDossier: null, valideAu: null } });
+    const creee = await db.$transaction(async (tx) => {
+      if (precedente) {
+        await tx.objectifDelai.update({ where: { id: precedente.id }, data: { valideAu: new Date() } });
+      }
+      const cree = await tx.objectifDelai.create({
+        data: { service: 'COMPTABILITE', typeDossier: null, delaiJoursOuvres: 1, delaiMinutes: null, motif: 'Bascule jours ouvrés — test recette', creeParId: ADMIN },
+      });
+      await logParametreChange({
+        entite: 'ObjectifDelai', entiteId: cree.id, champ: 'delaiJoursOuvres',
+        ancienneValeur: precedente ? (precedente.delaiJoursOuvres ?? `${precedente.delaiMinutes} min`) : null,
+        nouvelleValeur: 1,
+        modifiePar: 'Admin Recette', modifieParId: ADMIN,
+        action: 'MODIFICATION', module: 'KPI',
+        objet: 'Délai cible COMPTABILITE (jours ouvrés)', motif: 'Bascule jours ouvrés — test recette', request,
+      });
+      return cree;
+    });
+    // Exactement une unité renseignée (CHECK en base) et ère actuelle résolue
+    expect(creee.delaiJoursOuvres).toBe(1);
+    expect(creee.delaiMinutes).toBeNull();
+    const effet = objectifPour([
+      { service: 'COMPTABILITE', typeDossier: null, delaiMinutes: null, delaiJoursOuvres: 1 },
+    ], 'COMPTABILITE', null);
+    expect(effet.era).toBe('JOURS_OUVRES');
+    expect(effet.delaiJoursOuvres).toBe(1);
+    // Journal immuable : audit champ delaiJoursOuvres
+    const audit = await db.historiqueParametre.findFirst({
+      where: { entite: 'ObjectifDelai', entiteId: creee.id, champ: 'delaiJoursOuvres' },
+    });
+    expect(audit).not.toBeNull();
+  }, 30000);
+
+  it('calendrier de travail : jours fériés actifs consommés par le moteur (week-end + férié exclus)', async () => {
+    // Semer un jour férié de test (désactivé après le test — historique conservé)
+    const dateFerie = new Date('2027-01-04T00:00:00Z'); // lundi futur, hors données réelles
+    await db.jourFerie.upsert({
+      where: { date: dateFerie },
+      create: { date: dateFerie, libelle: 'Férié test recette KPI', actif: true, creeParId: ADMIN },
+      update: { libelle: 'Férié test recette KPI', actif: true },
+    });
+    const calendrier = await chargerCalendrier();
+    expect(calendrier.joursTravailles).toEqual([1, 2, 3, 4, 5]);
+    expect(calendrier.minutesParJourOuvre).toBe(480);
+    expect(calendrier.joursFeries.has('2027-01-04')).toBe(true);
+    // Semaine du 4 janvier 2027 : lundi 2027-01-04 FÉRIÉ → lundi 11:00 →
+    // mardi 11:00 locale = lundi 0 + mardi [00:00→11:00] 11/24×480 = 220 min ouvrées
+    const moteur = new MoteurJoursOuvres(calendrier);
+    const minutes = moteur.minutesOuvreesEntre(
+      new Date('2027-01-04T08:00:00Z'), new Date('2027-01-05T08:00:00Z'),
+    );
+    expect(minutes).toBeCloseTo(220, 0); // lundi férié exclu
+    // Désactivation (historique conservé) puis vérification du recalcul
+    await db.jourFerie.update({ where: { date: dateFerie }, data: { actif: false } });
+    const calendrierSans = await chargerCalendrier();
+    expect(calendrierSans.joursFeries.has('2027-01-04')).toBe(false);
   }, 30000);
 
   it('contrôle médical : étape ouverte puis fermée, visible dans les KPI du service', async () => {
@@ -336,6 +403,11 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
     expect(matchPermission('/api/kpi/objectifs', 'POST', 'ADMINISTRATEUR').allowed).toBe(true);
     expect(matchPermission('/api/kpi/objectifs', 'POST', 'COMPTABILITE').allowed).toBe(false);
     expect(matchPermission('/api/kpi/objectifs', 'POST', 'DIRECTION_GENERALE').allowed).toBe(false);
+    // Calendrier de travail (jours ouvrés) : paramétrage réservé à l'ADMINISTRATEUR
+    expect(matchPermission('/api/kpi/calendrier', 'GET', 'ADMINISTRATEUR').allowed).toBe(true);
+    expect(matchPermission('/api/kpi/calendrier', 'PUT', 'ADMINISTRATEUR').allowed).toBe(true);
+    expect(matchPermission('/api/kpi/calendrier', 'POST', 'DIRECTION_GENERALE').allowed).toBe(false);
+    expect(matchPermission('/api/kpi/calendrier', 'DELETE', 'ACCUEIL').allowed).toBe(false);
     // Contrôle médical : SANTE autorisé, ACCUEIL refusé
     expect(matchPermission('/api/controle-medical/kpi-int-dossier1', 'POST', 'SANTE').allowed).toBe(true);
     expect(matchPermission('/api/controle-medical/kpi-int-dossier1', 'POST', 'ACCUEIL').allowed).toBe(false);

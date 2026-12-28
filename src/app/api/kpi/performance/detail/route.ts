@@ -30,7 +30,7 @@ import {
   contexteKpi, periodeKpiDepuisRequest, paramUrl, serviceResponsableDuCompte,
 } from '@/lib/kpi-api';
 import {
-  chargerObjectifs, calculerPerformance, resoudrePerimetreKpi,
+  chargerObjectifs, chargerCalendrier, calculerPerformance, resoudrePerimetreKpi,
   KpiVolumeEtapesDepasse, LIMITE_ETAPES_PERIODE,
 } from '@/lib/kpi-performance';
 import {
@@ -126,7 +126,7 @@ export async function GET(request: NextRequest) {
     const dossierIds = [...new Set(etapes.map((e) => e.dossierId))];
     const ouvertsIds = [...new Set(etapes.filter((e) => !e.dateFin).map((e) => e.dossierId))];
 
-    const [nomsSocietesBruts, retoursBruts, dernieresActionsBrutes, objectifs] = await Promise.all([
+    const [nomsSocietesBruts, retoursBruts, dernieresActionsBrutes, objectifs, calendrier] = await Promise.all([
       societeIds.length > 0
         ? db.societe.findMany({ where: { id: { in: societeIds } }, select: { id: true, nom: true } })
         : Promise.resolve([] as { id: string; nom: string }[]),
@@ -152,6 +152,7 @@ export async function GET(request: NextRequest) {
           })
         : Promise.resolve([] as { dossierId: string; type: string; service: string; statutApres: string | null; dateAffectation: Date }[]),
       chargerObjectifs(),
+      chargerCalendrier(),
     ]);
     const nomsSocietes = new Map(nomsSocietesBruts.map((s) => [s.id, s.nom]));
     const retoursParDossier = new Map<string, number>();
@@ -171,12 +172,13 @@ export async function GET(request: NextRequest) {
     const perf = calculerPerformance(etapes, periode, objectifs, {
       noms: new Map([[cible, nom ?? '']]),
       inclureAnnuel: false,
+      calendrier,
     });
     const kpis = perf.parCollaborateur.find((k) => k.userId === cible) ?? {
       userId: cible, nom: nom ?? undefined, service: '',
       attribues: 0, traites: 0, enCours: 0, enRetard: 0,
-      delaiMoyenPriseEnChargeJours: null, tempsMoyenTraitementJours: null,
-      delaiMedianTraitementJours: null, tauxRespectDelais: null,
+      delaiMoyenPriseEnChargeJoursOuvres: null, tempsMoyenTraitementJoursOuvres: null,
+      delaiMedianTraitementJoursOuvres: null, tauxRespectDelais: null,
       tauxRetourCorrection: null, evolutionMensuelle: [],
     };
 
@@ -194,7 +196,7 @@ export async function GET(request: NextRequest) {
       page, pageEnCours, parPage,
     };
     const detail = calculerDetailCollaborateur(etapes, periode, objectifs, {
-      nom: nom ?? undefined, finMesure, filtres, retoursParDossier, derniereActionParDossier, nomsSocietes,
+      nom: nom ?? undefined, finMesure, filtres, calendrier, retoursParDossier, derniereActionParDossier, nomsSocietes,
     });
 
     return NextResponse.json({
