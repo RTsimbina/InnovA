@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { checkAuth } from '@/lib/authorize';
 import { getUserInfoFromRequest } from '@/lib/audit-log';
-import { niveauxEffectifs, roleSoumisMatrice } from '@/lib/permissions-utilisateur';
+import { niveauxEffectifs, roleSoumisMatrice, surchargesUtilisateur } from '@/lib/permissions-utilisateur';
 
 export async function GET(request: NextRequest) {
   const denied = await checkAuth(request);
@@ -18,9 +18,14 @@ export async function GET(request: NextRequest) {
   const role = info.role ?? '';
   if (!role || !roleSoumisMatrice(role)) {
     // Rôles externes / sans rôle : aucune vue interne de toute façon.
-    return NextResponse.json({ niveaux: {} });
+    return NextResponse.json({ niveaux: {}, surcharges: {} });
   }
 
   const niveaux = await niveauxEffectifs(role, info.id);
-  return NextResponse.json({ niveaux });
+  // Surcharges brutes : l'interface distingue l'héritage du rôle d'une
+  // décision EXPLICITE de l'administrateur (une surcharge enregistrée étend
+  // la visibilité d'INTERFACE au-delà de la baseline de rôle — filtrage dans
+  // navigation-items.ts : filtrerNavigation).
+  const surcharges = await surchargesUtilisateur(info.id);
+  return NextResponse.json({ niveaux, surcharges });
 }

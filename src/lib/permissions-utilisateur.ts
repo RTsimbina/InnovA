@@ -513,6 +513,19 @@ export async function niveauxEffectifs(role: string, utilisateurId: string): Pro
 }
 
 /**
+ * Surcharges BRUTES d'un utilisateur (dict vue → niveau — lignes de la table
+ * PermissionUtilisateur, même cache TTL / invalidation que niveauxEffectifs).
+ * Permet à l'interface de distinguer l'HÉRITAGE du rôle d'une décision
+ * EXPLICITE de l'administrateur : une surcharge enregistrée étend la
+ * visibilité d'INTERFACE au-delà de la baseline de rôle (ex. « Gestion
+ * Utilisateurs : Consultation » posée à un Responsable de service, dont le
+ * menu reste masqué par la Règle n° 1 tant qu'aucune surcharge n'existe).
+ */
+export function surchargesUtilisateur(utilisateurId: string): Promise<Record<string, NiveauPermission>> {
+  return niveauxSurcharge(utilisateurId);
+}
+
+/**
  * Résolution PURE des niveaux effectifs depuis un jeu de surcharges donné
  * (registre CANONIQUE des modules — un rôle interne inconnu ou incomplet
  * reçoit AUCUN partout : fail-closed, au lieu d'hériter silencieusement de

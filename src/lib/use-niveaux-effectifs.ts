@@ -35,8 +35,9 @@ import type { NiveauPermission } from './modules-permissionnables';
 /** Période de revalidation périodique (filet de sécurité). */
 export const DELAI_REVALIDATION_MS = 60_000;
 
-/** Résultat du fetcher : niveaux effectifs, session invalidée (401) ou échec transitoire (null). */
-type ResultatApi = Record<string, NiveauPermission> | 'SESSION_PERIMEE' | null;
+/** Résultat du fetcher : niveaux + surcharges brutes, session invalidée (401)
+ *  ou échec transitoire (null). */
+type ResultatApi = EtatMatrice | 'SESSION_PERIMEE' | null;
 
 /**
  * Fetcher PUR (aucun setState, testable unitairement) : interroge
@@ -47,8 +48,14 @@ export async function chargerNiveauxApi(): Promise<ResultatApi> {
   const reponse = await fetch('/api/permissions/mes-permissions', { cache: 'no-store' });
   if (reponse.status === 401) return 'SESSION_PERIMEE';
   if (!reponse.ok) return null;
-  const donnees = (await reponse.json()) as { niveaux?: Record<string, NiveauPermission> };
-  return donnees.niveaux ?? {};
+  const donnees = (await reponse.json()) as {
+    niveaux?: Record<string, NiveauPermission>;
+    surcharges?: Record<string, NiveauPermission>;
+  };
+  // Surcharges brutes (décisions EXPLICITES de l'admin) : la coque les utilise
+  // pour étendre la visibilité d'INTERFACE au-delà de la baseline de rôle
+  // (filtrerNavigation) — l'héritage seul n'y suffit pas.
+  return { niveaux: donnees.niveaux ?? {}, surcharges: donnees.surcharges ?? {} };
 }
 
 export interface OptionsNiveauxEffectifs {
@@ -64,16 +71,27 @@ export interface ResultatNiveauxEffectifs {
   /** null = pas encore chargé (ou non authentifié) : la coque ne filtre
    *  les menus que par rôle tant que la matrice n'est pas connue. */
   niveaux: Record<string, NiveauPermission> | null;
+  /** Surcharges BRUTES enregistrées pour l'utilisateur (décisions explicites
+   *  de l'admin) — null tant que la matrice n'est pas connue. */
+  surcharges: Record<string, NiveauPermission> | null;
   /** Revalidation manuelle (ex. après une action de l'utilisateur). */
   rafraichir: () => void;
 }
+
+/** État interne : niveaux effectifs + surcharges brutes (chargés ensemble). */
+interface EtatMatrice {
+  niveaux: Record<string, NiveauPermission>;
+  surcharges: Record<string, NiveauPermission>;
+}
+
+const MATRICE_VIDE: EtatMatrice = { niveaux: {}, surcharges: {} };
 
 export function useNiveauxEffectifs({
   authentifie,
   vue,
   onSessionPerimee,
 }: OptionsNiveauxEffectifs): ResultatNiveauxEffectifs {
-  const [niveaux, setNiveaux] = useState<Record<string, NiveauPermission> | null>(null);
+  const [matrice, setMatrice] = useState<EtatMatrice | null>(null);
   const refCallback = useRef(onSessionPerimee);
   useEffect(() => {
     refCallback.current = onSessionPerimee;
@@ -88,13 +106,13 @@ export function useNiveauxEffectifs({
           refCallback.current?.();
           return;
         }
-        // Niveaux frais ; échec transitoire → niveaux précédents conservés ;
-        // sans aucun niveau jamais chargé → dégradation en {} (menus par rôle
+        // Niveaux frais ; échec transitoire → état précédent conservé ;
+        // sans aucun chargement abouti → dégradation en {} (menus par rôle
         // seul, jamais d'écran bloquant).
-        setNiveaux(prev => (resultat ? resultat : (prev ?? {})));
+        setMatrice(prev => (resultat ? resultat : (prev ?? MATRICE_VIDE)));
       })
       .catch(() => {
-        setNiveaux(prev => prev ?? {});
+        setMatrice(prev => prev ?? MATRICE_VIDE);
       });
   }, []);
 
@@ -116,9 +134,9 @@ export function useNiveauxEffectifs({
           refCallback.current?.();
           return;
         }
-        setNiveaux(prev => (resultat ? resultat : (prev ?? {})));
+        setMatrice(prev => (resultat ? resultat : (prev ?? MATRICE_VIDE)));
       } catch {
-        if (vivant) setNiveaux(prev => prev ?? {});
+        if (vivant) setMatrice(prev => prev ?? MATRICE_VIDE);
       }
     }
     recharger();
@@ -142,5 +160,9 @@ export function useNiveauxEffectifs({
     return () => clearInterval(minuteur);
   }, [authentifie, charger]);
 
-  return { niveaux, rafraichir: charger };
+  return {
+    niveaux: matrice?.niveaux ?? null,
+    surcharges: matrice?.surcharges ?? null,
+    rafraichir: charger,
+  };
 }
