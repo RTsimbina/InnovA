@@ -587,4 +587,61 @@ export const questionsPrestataire: QuestionDef[] = [
       );
     },
   },
+
+  // ─── Écarts de références et de montants (Volet F — extension E5) ─────────
+  {
+    id: 'PRESTATAIRE_ECARTS',
+    role: 'PRESTATAIRE',
+    categorie: 'Contrôles',
+    question: 'Quels écarts de montants présentent mes dossiers validés ?',
+    params: [{ key: 'PERIODE', label: 'Période' }],
+    presentation: 'TABLEAU',
+    note: "Dossiers du circuit de règlement : écart entre montant réclamé et montant validé, ou montant validé manquant. Lecture seule — aucune écriture.",
+    async impl(ctx, params) {
+      const periode = P(params);
+      const res = await db.dossier.findMany({
+        where: await wherePrestataire(ctx, {
+          dateReception: { gte: periode.du, lte: periode.au },
+          statut: { in: ['VALIDE', 'EN_COMPTABILITE', 'EN_PAIEMENT', 'PAYE'] },
+        }),
+        orderBy: [{ dateReception: 'desc' }],
+        take: LIMITE_LISTE,
+        select: {
+          numeroDossier: true, statut: true, montantReclame: true, montantValide: true,
+          societe: { select: { nom: true } },
+        },
+      });
+      const lignes: { dossier: string; societe: string; ecart: string; detail: string }[] = [];
+      for (const d of res) {
+        const reclame = enNombre(d.montantReclame);
+        const valide = d.montantValide == null ? null : enNombre(d.montantValide);
+        const societe = d.societe?.nom ?? '—';
+        if (valide == null) {
+          lignes.push({
+            dossier: d.numeroDossier, societe,
+            ecart: 'Montant validé manquant',
+            detail: `${fmtAr(round2(reclame))} réclamés — montant validé non renseigné (${statutLabel(d.statut)})`,
+          });
+        } else if (valide < reclame) {
+          lignes.push({
+            dossier: d.numeroDossier, societe,
+            ecart: `Écart de montant — ${fmtAr(round2(reclame - valide))}`,
+            detail: `${fmtAr(round2(reclame))} réclamés — ${fmtAr(round2(valide))} validés (${statutLabel(d.statut)})`,
+          });
+        }
+      }
+      if (lignes.length === 0) return resultatVide(T('Écarts de montants'), periode);
+      return resultatTableau(
+        T('Écarts détectés sur vos dossiers'),
+        [
+          { key: 'dossier', label: 'Dossier', type: 'texte' },
+          { key: 'societe', label: 'Société', type: 'texte' },
+          { key: 'ecart', label: 'Écart', type: 'texte' },
+          { key: 'detail', label: 'Détail', type: 'texte' },
+        ],
+        lignes, lignes.length,
+        `${fmtNb(lignes.length)} dossier(s) avec écart sur ${fmtNb(res.length)} dossier(s) du circuit de règlement — ${periode.label}. Les exclusions partielles et les plafonds de barème expliquent la plupart des écarts.`
+      );
+    },
+  },
 ];

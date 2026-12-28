@@ -7,9 +7,31 @@ import { AssistantError } from './types';
 import type { AssistantContext, RoleType } from './types';
 
 // ─── Tests de l'Assistant IA à questions prédéfinies ─────────────────────────
-// Ces tests vérifient : l'intégrité du catalogue (8 rôles × 20 questions),
-// l'application stricte des permissions par rôle et les garde-fous
-// d'isolation (rejet des paramètres hors périmètre, validation des périodes).
+// Ces tests vérifient : l'intégrité du catalogue (8 rôles internes × 20 questions
+// + 3 rôles externes enrichis par le Volet F), l'application stricte des
+// permissions par rôle et les garde-fous d'isolation (rejet des paramètres hors
+// périmètre, validation des périodes).
+//
+// Volet F (28/12/2026) : extensions des catalogues externes —
+//   ENTREPRISE_APPELS_FONDS_STATUT (E1), ASSURE_AYANTS_DROIT (E4),
+//   PRESTATAIRE_ECARTS (E5) ; la question multi-dossiers entreprise est
+//   requalifiée en réponse agrégée (arbitrage R1 anti-réidentification).
+
+// Effectif attendu par rôle : 20 questions de base, +1 pour les trois
+// catalogues externes étendus par le Volet F.
+const ATTENDU_PAR_ROLE: Record<RoleType, number> = {
+  ADMINISTRATEUR: 20,
+  DIRECTION_GENERALE: 20,
+  RESPONSABLE_SERVICE: 20,
+  ACCUEIL: 20,
+  TECHNIQUE: 20,
+  COMPTABILITE: 20,
+  SANTE: 20,
+  PORTAIL_CLIENT: 21,
+  CONTACT_ENTREPRISE: 21,
+  PRESTATAIRE: 21,
+};
+const TOTAL_ATTENDU = Object.values(ATTENDU_PAR_ROLE).reduce((s, n) => s + n, 0); // 203
 
 const CONTEXTES: Record<RoleType, AssistantContext> = {
   ADMINISTRATEUR: { userId: 'u1', role: 'ADMINISTRATEUR', email: 'a@x.mg', nom: 'Admin', assureId: null, societeId: null, prestataireId: null },
@@ -27,24 +49,24 @@ const CONTEXTES: Record<RoleType, AssistantContext> = {
 // ─── 1. Intégrité du catalogue ───────────────────────────────────────────────
 
 describe('Catalogue — intégrité', () => {
-  it('contient exactement 200 questions (10 rôles × 20)', () => {
-    expect(CATALOGUE).toHaveLength(200);
+  it(`contient exactement ${TOTAL_ATTENDU} questions (200 initiales + 3 extensions Volet F)`, () => {
+    expect(CATALOGUE).toHaveLength(TOTAL_ATTENDU);
   });
 
-  it('propose exactement 20 questions pour chacun des 10 rôles', () => {
+  it('propose le nombre attendu de questions pour chacun des 10 rôles (20 de base, 21 pour les 3 catalogues externes étendus)', () => {
     const roles: RoleType[] = [
       'ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE',
       'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE',
       'PORTAIL_CLIENT', 'CONTACT_ENTREPRISE', 'PRESTATAIRE',
     ];
     for (const role of roles) {
-      expect(questionsDuRole(role)).toHaveLength(20);
+      expect(questionsDuRole(role)).toHaveLength(ATTENDU_PAR_ROLE[role]);
     }
   });
 
   it('a des identifiants uniques et préfixés par rôle', () => {
     const ids = CATALOGUE.map((q) => q.id);
-    expect(new Set(ids).size).toBe(200);
+    expect(new Set(ids).size).toBe(TOTAL_ATTENDU);
     const prefixes: Record<string, string> = {
       ADMINISTRATEUR: 'ADMIN_', DIRECTION_GENERALE: 'DG_',
       RESPONSABLE_SERVICE: 'RS_', ACCUEIL: 'ACCUEIL_', TECHNIQUE: 'TECH_',
@@ -113,7 +135,7 @@ describe('Moteur — permissions par rôle', () => {
 
   it('expose uniquement les questions du rôle via listerQuestions', () => {
     const liste = listerQuestions('PRESTATAIRE');
-    expect(liste.total).toBe(20);
+    expect(liste.total).toBe(ATTENDU_PAR_ROLE.PRESTATAIRE);
     for (const q of liste.questions) {
       expect(q.id.startsWith('PRESTATAIRE_')).toBe(true);
     }
