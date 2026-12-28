@@ -2,10 +2,12 @@ import 'dotenv/config';
 /**
  * R4 — Validation TRACÉE des délais cibles et seuils d'alerte du module KPI.
  * ────────────────────────────────────────────────────────────────────────────
- * Rend explicites en base les valeurs proposées par le module (jusqu'ici
- * implicites via les constantes OBJECTIFS_DEFAUT_MINUTES / SEUILS_DEFAUT) :
- *   - ObjectifDelai : ACCUEIL 30 min, TECHNIQUE 240, CONTROLE_MEDICAL 240,
- *     COMPTABILITE 120 (version créée, versionnée comme via l'API) ;
+ * Rend explicites en base les valeurs de référence proposées par la demande
+ * « Refonte du KPI » (§4) — jusqu'ici implicites via les constantes
+ * OBJECTIFS_DEFAUT_JOURS_OUVRES / SEUILS_DEFAUT :
+ *   - ObjectifDelai : ACCUEIL 0,5 jour, COMPTABILITE 2 jours,
+ *     CONTROLE_MEDICAL 4 jours, TECHNIQUE 4 jours (versions créées en JOURS
+ *     OUVRES, versionnées comme via l'API) ;
  *   - SeuilAlerteKpi : PROCHE_CIBLE 80 %, ACCUMULATION 20, DEGRADATION 10,
  *     HAUSSE_RETOURS 10 % — pour GLOBAL et chacun des 4 services.
  * Chaque écriture est journalisée dans HistoriqueParametre (audit immuable,
@@ -32,10 +34,10 @@ const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.
 // ─── Référentiel validé (R4) — miroir des constantes du module KPI ───────────
 
 const OBJECTIFS_VALIDES = [
-  { service: 'ACCUEIL', delaiJoursOuvres: 1 },
-  { service: 'TECHNIQUE', delaiJoursOuvres: 2 },
-  { service: 'CONTROLE_MEDICAL', delaiJoursOuvres: 2 },
-  { service: 'COMPTABILITE', delaiJoursOuvres: 1 },
+  { service: 'ACCUEIL', delaiJoursOuvres: 0.5 },
+  { service: 'TECHNIQUE', delaiJoursOuvres: 4 },
+  { service: 'CONTROLE_MEDICAL', delaiJoursOuvres: 4 },
+  { service: 'COMPTABILITE', delaiJoursOuvres: 2 },
 ] as const;
 
 const SEUILS_VALIDES = {
@@ -47,7 +49,7 @@ const SEUILS_VALIDES = {
 
 const SERVICES = ['GLOBAL', 'ACCUEIL', 'TECHNIQUE', 'CONTROLE_MEDICAL', 'COMPTABILITE'] as const;
 
-const MOTIF_DEFAUT = 'Bascule des délais cibles en jours ouvrés (décision métier 28/12/2026) — ACCUEIL 1, COMPTABILITE 1, CONTROLE_MEDICAL 2, TECHNIQUE 2';
+const MOTIF_DEFAUT = 'Bascule des délais cibles en jours ouvrés (demande Refonte du KPI §4) — ACCUEIL 0,5, COMPTABILITE 2, CONTROLE_MEDICAL 4, TECHNIQUE 4';
 
 // ─── Arguments ───────────────────────────────────────────────────────────────
 

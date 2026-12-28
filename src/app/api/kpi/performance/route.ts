@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
 
     const [etapes, objectifs, seuils, noms, calendrier] = await Promise.all([
       chargerEtapesPeriode(periode, filtres),
-      chargerObjectifs(),
+      chargerObjectifs(undefined, periode),
       chargerSeuils(),
       nomsCollaborateurs(),
       chargerCalendrier(),

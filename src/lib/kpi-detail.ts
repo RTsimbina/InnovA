@@ -34,7 +34,7 @@
  */
 
 import type { EtapeChargee, ObjectifLigne, PeriodeKpi, ObjectifEffectif } from './kpi-performance';
-import { tempsActifMs, objectifPour, consommationObjectif, conformeSelonConsommation } from './kpi-performance';
+import { tempsActifMs, objectifPourDate, consommationObjectif, conformeSelonConsommation } from './kpi-performance';
 import {
   MoteurJoursOuvres, tempsActifOuvreMinutes, joursOuvres,
   moyenneJoursOuvres, medianeJoursOuvres, joursOuvresDepuisPriseEnCharge,
@@ -240,8 +240,13 @@ export function calculerDetailCollaborateur(
     return a;
   };
   const actifCalendaireDe = (e: EtapeDetail): number => tempsActifMs(e, e.suspensions, finMesure);
+  // Évaluation par époque : la version de l'objectif en vigueur à la date de
+  // clôture pour une étape fermée, à la fin de mesure pour une étape ouverte.
+  const objDe = (e: EtapeDetail) => objectifPourDate(
+    objectifs, e.service, e.dossier.typeDossier, e.dateFin ?? finMesure,
+  );
   const consoDe = (e: EtapeDetail): number => consommationObjectif(
-    objectifPour(objectifs, e.service, e.dossier.typeDossier), cal,
+    objDe(e), cal,
     { ouvreMinutes: actifOuvreDe(e), calendaireMs: actifCalendaireDe(e) },
   );
   const depasseDe = (e: EtapeDetail): boolean => !conformeSelonConsommation(consoDe(e));
@@ -253,7 +258,7 @@ export function calculerDetailCollaborateur(
   const fermeesFiltrees = fermees.filter((e) => passeFiltres(e, f, depasseDe(e), retours));
   const traitesLignes: LigneDossierTraite[] = fermeesFiltrees
     .map((e) => {
-      const obj = objectifPour(objectifs, e.service, e.dossier.typeDossier);
+      const obj = objDe(e);
       const manquantes: string[] = [];
       if (!e.dateDebut) manquantes.push('date de prise en charge non renseignée (traitement instantané)');
       return {
@@ -282,7 +287,7 @@ export function calculerDetailCollaborateur(
   const ouvertsFiltres = ouverts.filter((e) => passeFiltres(e, f, depasseDe(e), retours));
   const enCoursLignes: LigneDossierEnCours[] = ouvertsFiltres
     .map((e) => {
-      const obj = objectifPour(objectifs, e.service, e.dossier.typeDossier);
+      const obj = objDe(e);
       const manquantes: string[] = [];
       if (!e.dateDebut) manquantes.push('date de prise en charge non renseignée');
       const action = dernieresActions.get(e.dossierId);

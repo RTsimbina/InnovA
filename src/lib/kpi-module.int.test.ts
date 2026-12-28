@@ -28,7 +28,7 @@ import {
 } from '@/lib/kpi-etapes';
 import {
   chargerEtapesPeriode, chargerObjectifs, chargerSeuils, chargerCalendrier,
-  calculerPerformance, calculerAlertes, objectifPour,
+  calculerPerformance, calculerAlertes, objectifPour, objectifPourDate,
 } from '@/lib/kpi-performance';
 import type { ObjectifLigne } from '@/lib/kpi-performance';
 import { genererExcelKpi } from '@/lib/kpi-export';
@@ -325,6 +325,50 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
       where: { entite: 'ObjectifDelai', entiteId: creee.id, champ: 'delaiJoursOuvres' },
     });
     expect(audit).not.toBeNull();
+  }, 30000);
+
+  it('date d\u2019entrée en vigueur future : l\u2019objectif actuel reste en vigueur jusque-là (§6)', async () => {
+    // Périmètre de test ISOLÉ via un type de dossier dédié (aucune collision
+    // avec les objectifs globaux de la base de recette).
+    const TYPE_TEST = 'EFFET_FUTUR_TEST';
+    const nettoyage = () => db.objectifDelai.deleteMany({ where: { service: 'ACCUEIL', typeDossier: TYPE_TEST } });
+    await nettoyage();
+
+    // Version actuelle (immédiate) + version à effet FUTUR (+30 jours)
+    const actuelle = await db.objectifDelai.create({
+      data: { service: 'ACCUEIL', typeDossier: TYPE_TEST, delaiJoursOuvres: 1, delaiMinutes: null, motif: 'Version actuelle — test effet futur', creeParId: ADMIN },
+    });
+    const futur = await db.objectifDelai.create({
+      data: {
+        service: 'ACCUEIL', typeDossier: TYPE_TEST, delaiJoursOuvres: 3, delaiMinutes: null,
+        valideDu: new Date(Date.now() + 30 * 24 * 3600 * 1000),
+        motif: 'Décision programmée — test effet futur', creeParId: ADMIN,
+      },
+    });
+    // Mise en cohérence du versionnage : l'actuelle ferme au jour de l'effet futur
+    await db.objectifDelai.update({ where: { id: actuelle.id }, data: { valideAu: futur.valideDu } });
+
+    try {
+      // Sans fenêtre : SEULE la version applicable maintenant est chargée
+      const maintenantChargees = await chargerObjectifs();
+      const accueilMaintenant = maintenantChargees.filter((o) => o.service === 'ACCUEIL' && o.typeDossier === TYPE_TEST);
+      expect(accueilMaintenant).toHaveLength(1);
+      expect(accueilMaintenant[0].delaiJoursOuvres).toBe(1);
+      // La version future est bien en base (valideAu nul) mais pas encore applicable
+      expect(await db.objectifDelai.count({ where: { id: futur.id, valideAu: null } })).toBe(1);
+
+      // Avec fenêtre recouvrant les deux dates : les DEUX versions sont chargées
+      const fenetre = { debut: new Date(Date.now() - 24 * 3600 * 1000), fin: new Date(Date.now() + 40 * 24 * 3600 * 1000) };
+      const periodeChargees = await chargerObjectifs(undefined, fenetre);
+      expect(periodeChargees.filter((o) => o.service === 'ACCUEIL' && o.typeDossier === TYPE_TEST)).toHaveLength(2);
+
+      // Résolution par époque : 1 j ouvré aujourd'hui, 3 j ouvrés après l'effet
+      const lignes = periodeChargees.filter((o) => o.service === 'ACCUEIL' && o.typeDossier === TYPE_TEST);
+      expect(objectifPourDate(lignes, 'ACCUEIL', TYPE_TEST, new Date()).delaiJoursOuvres).toBe(1);
+      expect(objectifPourDate(lignes, 'ACCUEIL', TYPE_TEST, futur.valideDu!).delaiJoursOuvres).toBe(3);
+    } finally {
+      await nettoyage();
+    }
   }, 30000);
 
   it('calendrier de travail : jours fériés actifs consommés par le moteur (week-end + férié exclus)', async () => {

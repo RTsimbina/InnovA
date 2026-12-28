@@ -12,7 +12,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';import { Badge } from '@/components/ui/badge';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
@@ -34,7 +35,7 @@ import { useOngletUrl } from '@/lib/use-url-state';
 import { serviceGestionnaireLabel } from '@/lib/referentiels';
 import {
   useKpiCollaborateursData, telechargerExportKpi, SERVICES_KPI_UI,
-  type KpiCollaborateurUI, type CalendrierKpiUI,
+  type KpiCollaborateurUI, type CalendrierKpiUI, type ObjectifsBundle,
 } from './use-kpi-collaborateurs-data';
 import { FicheCollaborateurDialog } from './fiche-collaborateur-dialog';
 
@@ -73,6 +74,13 @@ const fmtCible = (o: { delaiJoursOuvres: number | null; delaiMinutes: number | n
   return '—';
 };
 const fmtPct = (v: number | null) => (v === null ? '—' : `${v.toFixed(1)} %`);
+/** Dates du module au FUSEAU PLATEFORME (+03 fixe) — une date d'entrée en
+ * vigueur posée à minuit local s'affiche au même jour partout (jamais J-1
+ * sur une machine en UTC). */
+const fmtDateKpi = (d: string | Date) =>
+  new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Indian/Antananarivo', day: '2-digit', month: '2-digit', year: 'numeric',
+  }).format(new Date(d));
 
 export default function KpiCollaborateursView() {
   // Onglet actif dans l'URL (/?vue=kpi-collaborateurs&onglet=<clé>) :
@@ -102,8 +110,8 @@ export default function KpiCollaborateursView() {
   if (loading || (!bundle && !erreur)) {
     return (
       <div className="space-y-4">
-        <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-4">
-          {Array.from({ length: 8 }).map((_, i) => (
+        <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-10 gap-4">
+          {Array.from({ length: 10 }).map((_, i) => (
             <Card key={i}><CardContent className="p-4"><Skeleton className="h-20 w-full" /></CardContent></Card>
           ))}
         </div>
@@ -125,6 +133,8 @@ export default function KpiCollaborateursView() {
   const cards = [
     { key: 'traites', label: 'Dossiers traités', val: p.totalTraites, icon: CheckCircle2, color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-50 dark:bg-emerald-950/40' },
     { key: 'affectes', label: 'Dossiers affectés', val: p.totalAffectes, icon: FileText, color: 'text-sky-600 dark:text-sky-400', bg: 'bg-sky-50 dark:bg-sky-950/40' },
+    { key: 'dansDelais', label: 'Dans les délais', val: p.traitesDansLesDelais ?? null, icon: CheckCircle2, color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-50 dark:bg-emerald-950/40' },
+    { key: 'horsDelais', label: 'Hors délais', val: p.traitesHorsDelais ?? null, icon: AlertTriangle, color: 'text-red-600 dark:text-red-400', bg: 'bg-red-50 dark:bg-red-950/40' },
     { key: 'enCours', label: 'En cours', val: p.enCours, icon: Timer, color: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-50 dark:bg-amber-950/40' },
     { key: 'enRetard', label: 'En retard', val: p.enRetard, icon: AlertTriangle, color: 'text-red-600 dark:text-red-400', bg: 'bg-red-50 dark:bg-red-950/40' },
     { key: 'delaiMoyen', label: 'Délai moyen (jours ouvrés)', val: p.delaiMoyenTraitementJoursOuvres, icon: Clock, color: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-50 dark:bg-amber-950/40', decimal: true, decimals: 2 },
@@ -172,7 +182,7 @@ export default function KpiCollaborateursView() {
 
       {onglet === 'tableau-bord' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-10 gap-4">
             {cards.map((c) => {
               const Icon = c.icon;
               return (
@@ -366,9 +376,9 @@ export default function KpiCollaborateursView() {
         <div className="space-y-4">
           <Card>
             <CardHeader className="pb-2 flex flex-row items-center justify-between">
-              <CardTitle className="text-sm font-medium">Délais cibles en vigueur (jours ouvrés)</CardTitle>
+              <CardTitle className="text-sm font-medium">Objectifs de délais de traitement (jours ouvrés)</CardTitle>
               {estAdmin && (
-                <Button size="sm" onClick={() => setDialogOuvert(true)}><Target className="h-4 w-4 mr-1" />Modifier un objectif</Button>
+                <Button size="sm" onClick={() => setDialogOuvert(true)}><Target className="h-4 w-4 mr-1" />Configurer les objectifs</Button>
               )}
             </CardHeader>
             <CardContent>
@@ -385,7 +395,7 @@ export default function KpiCollaborateursView() {
                       <td className="py-2"><Badge variant="outline" className={serviceColors[o.service] ?? ''}>{o.service}</Badge></td>
                       <td className="py-2">{o.typeDossier ?? 'Tous'}</td>
                       <td className="py-2 text-right font-medium">{fmtCible(o)}</td>
-                      <td className="py-2">{new Date(o.valideDu).toLocaleDateString('fr-FR')}</td>
+                      <td className="py-2">{fmtDateKpi(o.valideDu)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -401,18 +411,20 @@ export default function KpiCollaborateursView() {
               <table className="w-full text-sm">
                 <thead><tr className="border-b text-left text-muted-foreground">
                   <th className="pb-2 font-medium">Service</th><th className="pb-2 font-medium">Valeur</th>
-                  <th className="pb-2 font-medium">Du</th><th className="pb-2 font-medium">Au</th><th className="pb-2 font-medium">Motif</th>
+                  <th className="pb-2 font-medium">Du</th><th className="pb-2 font-medium">Au</th>
+                  <th className="pb-2 font-medium">Modifié par</th><th className="pb-2 font-medium">Motif</th>
                 </tr></thead>
                 <tbody>
                   {objectifs.historique.length === 0 && (
-                    <tr><td colSpan={5} className="py-3 text-center text-muted-foreground">Aucune modification enregistrée.</td></tr>
+                    <tr><td colSpan={6} className="py-3 text-center text-muted-foreground">Aucune modification enregistrée.</td></tr>
                   )}
                   {objectifs.historique.map((o) => (
                     <tr key={o.id} className="border-b last:border-0">
                       <td className="py-2">{o.service}{o.typeDossier ? ` / ${o.typeDossier}` : ''}</td>
                       <td className="py-2">{fmtCible(o)}</td>
-                      <td className="py-2">{new Date(o.valideDu).toLocaleDateString('fr-FR')}</td>
-                      <td className="py-2">{o.valideAu ? new Date(o.valideAu).toLocaleDateString('fr-FR') : '—'}</td>
+                      <td className="py-2">{fmtDateKpi(o.valideDu)}</td>
+                      <td className="py-2">{o.valideAu ? fmtDateKpi(o.valideAu) : '—'}</td>
+                      <td className="py-2">{o.creePar?.nom ?? '—'}</td>
                       <td className="py-2 text-muted-foreground">{o.motif ?? '—'}</td>
                     </tr>
                   ))}
@@ -425,6 +437,7 @@ export default function KpiCollaborateursView() {
 
           <DialogObjectifs
             ouvert={estAdmin && dialogOuvert}
+            objectifs={objectifs}
             onFerme={() => setDialogOuvert(false)}
             onSucces={() => { setDialogOuvert(false); rechargerObjectifs(); recharger(); }}
           />
@@ -487,15 +500,29 @@ export default function KpiCollaborateursView() {
   );
 }
 
-// ─── Boîte de dialogue de modification d'objectif ────────────────────────────
+// ─── Boîte de dialogue « Configurer les objectifs » (versionnée) ─────────────
 
-function DialogObjectifs({ ouvert, onFerme, onSucces }: { ouvert: boolean; onFerme: () => void; onSucces: () => void }) {
+function DialogObjectifs({
+  ouvert, objectifs, onFerme, onSucces,
+}: {
+  ouvert: boolean;
+  objectifs: ObjectifsBundle | null;
+  onFerme: () => void;
+  onSucces: () => void;
+}) {
   const [service, setService] = useState<string>('ACCUEIL');
   const [typeDossier, setTypeDossier] = useState('');
   const [delai, setDelai] = useState('');
+  const [valideDu, setValideDu] = useState('');
   const [motif, setMotif] = useState('');
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
+
+  // §6 — consulter l'ancien objectif : la version en vigueur du couple
+  // (service, type de dossier) sélectionné, dans son unité d'origine.
+  const ancien = objectifs?.enVigueur.find(
+    (o) => o.service === service && (o.typeDossier ?? null) === (typeDossier.trim() || null),
+  ) ?? objectifs?.enVigueur.find((o) => o.service === service && o.typeDossier === null);
 
   const soumettre = async () => {
     setEnvoi(true);
@@ -508,6 +535,7 @@ function DialogObjectifs({ ouvert, onFerme, onSucces }: { ouvert: boolean; onFer
           service,
           typeDossier: typeDossier.trim() || null,
           delaiJoursOuvres: Number(delai),
+          ...(valideDu ? { valideDu } : {}),
           motif: motif.trim(),
         }),
       });
@@ -526,7 +554,7 @@ function DialogObjectifs({ ouvert, onFerme, onSucces }: { ouvert: boolean; onFer
   return (
     <Dialog open={ouvert} onOpenChange={(o) => (o ? null : onFerme())}>
       <DialogContent>
-        <DialogHeader><DialogTitle>Modifier un délai cible (versionné)</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>Configurer les objectifs (versionné)</DialogTitle></DialogHeader>
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
@@ -541,16 +569,32 @@ function DialogObjectifs({ ouvert, onFerme, onSucces }: { ouvert: boolean; onFer
               <Input id="kpi-obj-delai" type="number" min={0.5} step={0.5} value={delai} onChange={(e) => setDelai(e.target.value)} placeholder="2" />
             </div>
           </div>
-          <div className="space-y-1">
-            <Label htmlFor="kpi-obj-type">Type de dossier (optionnel — vide = tous)</Label>
-            <Input id="kpi-obj-type" value={typeDossier} onChange={(e) => setTypeDossier(e.target.value)} placeholder="CONSULTATION" />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label htmlFor="kpi-obj-type">Type de dossier (optionnel — vide = tous)</Label>
+              <Input id="kpi-obj-type" value={typeDossier} onChange={(e) => setTypeDossier(e.target.value)} placeholder="CONSULTATION" />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="kpi-obj-valide-du">Date d&apos;entrée en vigueur</Label>
+              <Input id="kpi-obj-valide-du" type="date" min={new Date().toLocaleDateString('fr-CA')}
+                value={valideDu} onChange={(e) => setValideDu(e.target.value)} />
+              <p className="text-xs text-muted-foreground">Vide = immédiat. Une date future laisse l&apos;objectif actuel en vigueur jusque-là ; le passé est refusé.</p>
+            </div>
           </div>
+          {ancien && (
+            <p className="text-xs border rounded-md p-2 bg-muted/40">
+              Ancien objectif ({ancien.service}{ancien.typeDossier ? ` / ${ancien.typeDossier}` : ' / Tous'}) :
+              {' '}<span className="font-medium">{fmtCible(ancien)}</span>
+              {' '}— en vigueur depuis le {fmtDateKpi(ancien.valideDu)}
+              {ancien.motif ? ` (motif : ${ancien.motif})` : ''}
+            </p>
+          )}
           <div className="space-y-1">
             <Label htmlFor="kpi-obj-motif">Motif de la modification (obligatoire, tracé)</Label>
-            <Textarea id="kpi-obj-motif" value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="Décision interne n°…, ajustement du délai Technique à 2 jours ouvrés…" />
+            <Textarea id="kpi-obj-motif" value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="Décision interne n°…, ajustement du délai Technique à 4 jours ouvrés…" />
           </div>
           {erreur && <p className="text-sm text-red-600 dark:text-red-400">{erreur}</p>}
-          <p className="text-xs text-muted-foreground">La valeur précédente reste conservée (historique des objectifs, dans son unité d&apos;origine) et le changement est journalisé. Le nouvel objectif s&apos;applique à partir de sa date d&apos;entrée en vigueur.</p>
+          <p className="text-xs text-muted-foreground">La valeur précédente reste conservée (historique des objectifs, dans son unité d&apos;origine) et le changement est journalisé avec son auteur. Le nouvel objectif s&apos;applique à partir de sa date d&apos;entrée en vigueur ; les performances déjà calculées ne sont jamais recalculées rétroactivement.</p>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onFerme}>Annuler</Button>

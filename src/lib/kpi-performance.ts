@@ -126,6 +126,10 @@ export interface KpiCollaborateur {
 
 export interface KpiService extends Omit<KpiCollaborateur, 'userId' | 'nom' | 'service' | 'evolutionMensuelle'> {
   service: string;
+  /** Dossiers traités DANS les délais pour ce service (dossiers distincts — §7). */
+  traitesDansLesDelais: number;
+  /** Dossiers traités HORS délais pour ce service (dossiers distincts — §7). */
+  traitesHorsDelais: number;
   evolutionMensuelle: { mois: string; traites: number; tauxRespect: number | null }[];
 }
 
@@ -134,6 +138,10 @@ export interface KpiGlobal {
   totalAffectes: number;
   enCours: number;
   enRetard: number;
+  /** Dossiers traités DANS les délais (distincts ; un dossier hors délais y est décompté prioritairement — §7). */
+  traitesDansLesDelais: number;
+  /** Dossiers traités HORS délais (≥ 1 étape fermée de la période dépassant l'objectif de son époque). */
+  traitesHorsDelais: number;
   delaiMoyenTraitementJoursOuvres: number | null;
   delaiMedianTraitementJoursOuvres: number | null;
   delaiMoyenResponsabiliteJoursOuvres: number | null;
@@ -166,6 +174,10 @@ export interface ObjectifLigne {
   delaiMinutes: number | null;
   /** Ère actuelle : jours ouvrés du calendrier de travail. */
   delaiJoursOuvres: number | null;
+  /** Date d'entrée en vigueur de la version (absente = toujours applicable — tests). */
+  valideDu?: Date;
+  /** Date de fin de vigueur ; NULL/absente = version encore en vigueur. */
+  valideAu?: Date | null;
 }
 
 export interface ObjectifEffectif {
@@ -175,19 +187,34 @@ export interface ObjectifEffectif {
   delaiJoursOuvres: number | null;
 }
 
+/** Une version d'objectif est applicable à une date de référence donnée. */
+function objectifApplicableA(o: ObjectifLigne, dateRef: Date): boolean {
+  if (o.valideDu && o.valideDu.getTime() > dateRef.getTime()) return false;
+  if (o.valideAu && o.valideAu.getTime() <= dateRef.getTime()) return false;
+  return true;
+}
+
 /**
- * Objectif effectif pour (service, typeDossier) — spécifique sinon général,
- * sinon défaut de référence en jours ouvrés (délais cibles de référence :
- * ACCUEIL 1, COMPTABILITE 1, CONTROLE_MEDICAL 2, TECHNIQUE 2).
+ * Objectif effectif pour (service, typeDossier) à une DATE DE RÉFÉRENCE —
+ * la version applicable à cette date (valideDu ≤ date < valideAu) : les
+ * performances historiques restent évaluées avec l'objectif en vigueur à
+ * leur époque (aucun recalcul rétroactif avec les cibles nouvelles).
+ * Version spécifique au type de dossier prioritaire, sinon générale ; la
+ * plus récente (valideDu max) gagne en cas de coexistence ; sans version
+ * applicable → défaut de référence en jours ouvrés (§4 : ACCUEIL 0,5,
+ * COMPTABILITE 2, CONTROLE_MEDICAL 4, TECHNIQUE 4).
  */
-export function objectifPour(
-  objectifs: ObjectifLigne[], service: string, typeDossier: string | null,
+export function objectifPourDate(
+  objectifs: ObjectifLigne[], service: string, typeDossier: string | null, dateRef: Date,
 ): ObjectifEffectif {
+  const applicables = objectifs.filter((o) => o.service === service && objectifApplicableA(o, dateRef));
+  const plusRecente = (liste: ObjectifLigne[]): ObjectifLigne | undefined =>
+    liste.slice().sort((a, b) => (b.valideDu?.getTime() ?? 0) - (a.valideDu?.getTime() ?? 0))[0];
   let ligne: ObjectifLigne | undefined;
   if (typeDossier) {
-    ligne = objectifs.find((o) => o.service === service && o.typeDossier === typeDossier);
+    ligne = plusRecente(applicables.filter((o) => o.typeDossier === typeDossier));
   }
-  ligne ??= objectifs.find((o) => o.service === service && o.typeDossier === null);
+  ligne ??= plusRecente(applicables.filter((o) => o.typeDossier === null));
   if (ligne) {
     const enJoursOuvres = ligne.delaiJoursOuvres !== null && ligne.delaiJoursOuvres !== undefined;
     return {
@@ -201,6 +228,17 @@ export function objectifPour(
     delaiMinutes: null,
     delaiJoursOuvres: OBJECTIFS_DEFAUT_JOURS_OUVRES[service as ServiceKpi] ?? 1,
   };
+}
+
+/**
+ * Objectif effectif à « maintenant » — appelé pour les dossiers EN COURS
+ * (retard mesuré à l'instant présent) et conservé pour compatibilité avec
+ * les surfaces qui raisonnent sur l'objectif en vigueur.
+ */
+export function objectifPour(
+  objectifs: ObjectifLigne[], service: string, typeDossier: string | null,
+): ObjectifEffectif {
+  return objectifPourDate(objectifs, service, typeDossier, new Date());
 }
 
 /**
@@ -228,11 +266,22 @@ export function conformeSelonConsommation(consommation: number): boolean {
   return consommation <= 1 + EPS_CONSOMMATION;
 }
 
-/** Versions d'objectifs EN VIGUEUR (valideAu NULL). */
-export async function chargerObjectifs(tx?: Tx): Promise<ObjectifLigne[]> {
+/**
+ * Versions d'objectifs applicables :
+ *   - sans fenêtre → en vigueur À PRÉSENT (valideDu ≤ maintenant < valideAu,
+ *     les versions à date d'entrée en vigueur future restent exclues) ;
+ *   - avec fenêtre [debut, fin) → toutes les versions qui recouvrent la
+ *     période analysée : le moteur évalue chaque étape avec la version en
+ *     vigueur à la date de clôture de l'étape (évaluation par époque).
+ */
+export async function chargerObjectifs(tx?: Tx, fenetre?: PeriodeKpi): Promise<ObjectifLigne[]> {
+  const maintenant = new Date();
   return (tx ?? db).objectifDelai.findMany({
-    where: { valideAu: null },
-    select: { service: true, typeDossier: true, delaiMinutes: true, delaiJoursOuvres: true },
+    where: {
+      valideDu: { lte: fenetre ? fenetre.fin : maintenant },
+      OR: [{ valideAu: null }, { valideAu: { gt: fenetre ? fenetre.debut : maintenant } }],
+    },
+    select: { service: true, typeDossier: true, delaiMinutes: true, delaiJoursOuvres: true, valideDu: true, valideAu: true },
   });
 }
 
@@ -333,6 +382,8 @@ interface StatsBrutes {
   attribues: number;
   traites: number;
   dossiersTraites: Set<string>;
+  /** Dossiers fermés dont au moins une étape de la période a dépassé l'objectif (hors délais : priorité sur « dans les délais »). */
+  dossiersHorsDelais: Set<string>;
   enCours: number;
   enRetard: number;
   /** Temps actifs OUVRÉS des étapes fermées (minutes ouvrées brutes — conversion en jours ouvrés en fin d'agrégation). */
@@ -346,7 +397,8 @@ interface StatsBrutes {
 
 function statsVides(): StatsBrutes {
   return {
-    attribues: 0, traites: 0, dossiersTraites: new Set(), enCours: 0, enRetard: 0,
+    attribues: 0, traites: 0, dossiersTraites: new Set(), dossiersHorsDelais: new Set(),
+    enCours: 0, enRetard: 0,
     temps: [], priseEnCharge: [], retoursDossiers: new Set(),
     parMois: new Map(), parAnnee: new Map(),
   };
@@ -409,11 +461,14 @@ function agreger(
         if (e.dateDebut) {
           s.priseEnCharge.push(moteur.minutesOuvreesEntre(e.dateAffectation, e.dateDebut));
         }
+        // Évaluation par époque : la version de l'objectif en vigueur à la
+        // date de clôture de l'étape (pas le recalcul avec la cible actuelle).
         const conso = consommationObjectif(
-          objectifPour(objectifs, e.service, e.dossier.typeDossier), cal,
+          objectifPourDate(objectifs, e.service, e.dossier.typeDossier, e.dateFin as Date), cal,
           { ouvreMinutes: actifOuvre, calendaireMs: actifCalendaireMs },
         );
         const conforme = conformeSelonConsommation(conso);
+        if (!conforme) s.dossiersHorsDelais.add(e.dossierId);
         for (const [map, cle] of [[s.parMois, cleMois(e.dateFin as Date)], [s.parAnnee, cleAnnee(e.dateFin as Date)]] as const) {
           if (inclureHistorique || map === s.parMois) {
             const b = bucket(map, cle);
@@ -429,7 +484,7 @@ function agreger(
       const actifOuvre = tempsActifOuvreMinutes(moteur, e, e.suspensions, finMesure);
       const actifCalendaireMs = tempsActifMs(e, e.suspensions, finMesure);
       const conso = consommationObjectif(
-        objectifPour(objectifs, e.service, e.dossier.typeDossier), cal,
+        objectifPourDate(objectifs, e.service, e.dossier.typeDossier, finMesure), cal,
         { ouvreMinutes: actifOuvre, calendaireMs: actifCalendaireMs },
       );
       if (!conformeSelonConsommation(conso)) s.enRetard++;
@@ -484,8 +539,9 @@ export function calculerPerformance(
     if (finEtape < periode.debut.getTime() || finEtape >= periode.fin.getTime()) continue;
     const ouvreMinutes = tempsActifOuvreMinutes(moteur, e, e.suspensions, finMesure);
     const calendaireMs = tempsActifMs(e, e.suspensions, finMesure);
+    // Évaluation par époque : objectif en vigueur à la date de clôture.
     const conso = consommationObjectif(
-      objectifPour(objectifs, e.service, e.dossier.typeDossier), cal,
+      objectifPourDate(objectifs, e.service, e.dossier.typeDossier, e.dateFin as Date), cal,
       { ouvreMinutes, calendaireMs },
     );
     tempsMinutesBruts.push({ ouvreMinutes, calendaireMs, conforme: conformeSelonConsommation(conso) });
@@ -507,6 +563,11 @@ export function calculerPerformance(
     totalAffectes: etapes.filter((e) => e.type === 'TRAVAIL' && e.dateAffectation >= periode.debut && e.dateAffectation < periode.fin).length,
     enCours: g.enCours,
     enRetard: g.enRetard,
+    // §7 — dossiers (distincts) dans les délais / hors délais : le « hors
+    // délais » gagne pour un dossier avec au moins un dépassement dans la
+    // période (objectif de son époque).
+    traitesHorsDelais: g.dossiersHorsDelais.size,
+    traitesDansLesDelais: g.dossiersTraites.size - g.dossiersHorsDelais.size,
     delaiMoyenTraitementJoursOuvres: moyenneJoursOuvres(tempsMinutesBruts.map((x) => x.ouvreMinutes), cal),
     delaiMedianTraitementJoursOuvres: medianeJoursOuvres(tempsMinutesBruts.map((x) => x.ouvreMinutes), cal),
     delaiMoyenResponsabiliteJoursOuvres: moyenneJoursOuvres(responsabilite, cal),
@@ -533,7 +594,7 @@ export function calculerPerformance(
         const ouvreMinutes = tempsActifOuvreMinutes(moteur, e, e.suspensions, finMesure);
         const calendaireMs = tempsActifMs(e, e.suspensions, finMesure);
         const conso = consommationObjectif(
-          objectifPour(objectifs, service, e.dossier.typeDossier), cal,
+          objectifPourDate(objectifs, service, e.dossier.typeDossier, e.dateFin as Date), cal,
           { ouvreMinutes, calendaireMs },
         );
         return { ouvreMinutes, calendaireMs, conforme: conformeSelonConsommation(conso) };
@@ -544,6 +605,8 @@ export function calculerPerformance(
       traites: sg.traites,
       enCours: sg.enCours,
       enRetard: sg.enRetard,
+      traitesHorsDelais: sg.dossiersHorsDelais.size,
+      traitesDansLesDelais: sg.dossiersTraites.size - sg.dossiersHorsDelais.size,
       tempsMoyenTraitementJoursOuvres: moyenneJoursOuvres(tempsService.map((x) => x.ouvreMinutes), cal),
       delaiMedianTraitementJoursOuvres: medianeJoursOuvres(tempsService.map((x) => x.ouvreMinutes), cal),
       tauxRespectDelais: tempsService.length > 0 ? round2((tempsService.filter((x) => x.conforme).length / tempsService.length) * 100) : null,
@@ -576,7 +639,7 @@ export function calculerPerformance(
         const ouvreMinutes = tempsActifOuvreMinutes(moteur, e, e.suspensions, finMesure);
         const calendaireMs = tempsActifMs(e, e.suspensions, finMesure);
         const conso = consommationObjectif(
-          objectifPour(objectifs, e.service, e.dossier.typeDossier), cal,
+          objectifPourDate(objectifs, e.service, e.dossier.typeDossier, e.dateFin as Date), cal,
           { ouvreMinutes, calendaireMs },
         );
         return { ouvreMinutes, calendaireMs, conforme: conformeSelonConsommation(conso) };
@@ -642,7 +705,7 @@ export function calculerAlertes(
   const ouvertsParService = new Map<string, number>();
   for (const e of etapes) {
     if (e.type !== 'TRAVAIL' || e.dateFin) continue;
-    const obj = objectifPour(objectifs, e.service, e.dossier.typeDossier);
+    const obj = objectifPourDate(objectifs, e.service, e.dossier.typeDossier, finMesure);
     const ouvreMinutes = tempsActifOuvreMinutes(moteur, e, e.suspensions, finMesure);
     const calendaireMs = tempsActifMs(e, e.suspensions, finMesure);
     const conso = consommationObjectif(obj, cal, { ouvreMinutes, calendaireMs });
@@ -673,7 +736,7 @@ export function calculerAlertes(
       && (e.dateFin as Date).getTime() >= p.debut.getTime() && (e.dateFin as Date).getTime() < p.fin.getTime());
     if (fermees.length === 0) return null;
     const conformes = fermees.filter((e) => conformeSelonConsommation(consommationObjectif(
-      objectifPour(objectifs, e.service, e.dossier.typeDossier), cal,
+      objectifPourDate(objectifs, e.service, e.dossier.typeDossier, e.dateFin as Date), cal,
       { ouvreMinutes: tempsActifOuvreMinutes(moteur, e, e.suspensions, finMesure), calendaireMs: tempsActifMs(e, e.suspensions, finMesure) },
     ))).length;
     return round2((conformes / fermees.length) * 100);

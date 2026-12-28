@@ -93,7 +93,7 @@ export const allNavItems: ItemNavigation[] = [
   // ADMINISTRATEUR (global + paramétrage) ; DIRECTION_GENERALE (consultation
   // globale, R1) ; RESPONSABLE_SERVICE (portée forcée côté serveur à son
   // service, R2 — l'UI n'affiche que son service, la garde est serveur).
-  { key: 'kpi-collaborateurs', label: 'KPI – Performance Collaborateurs', icon: TrendingUp, section: 'CONFIGURATION', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'] },
+  { key: 'kpi-collaborateurs', label: 'Performance des collaborateurs', icon: TrendingUp, section: 'CONFIGURATION', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'] },
   // « Mon tableau de bord » — espace personnel de CHAQUE utilisateur (vues
   // internes uniquement, Direction Générale incluse) : le serveur mesure
   // toujours l'utilisateur authentifié (JWT), propre à chacun.

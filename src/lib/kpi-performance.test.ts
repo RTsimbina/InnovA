@@ -19,7 +19,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   tempsActifMs, tempsActifEtapeOuvreMinutes, calculerPerformance, calculerAlertes,
-  objectifPour, consommationObjectif, conformeSelonConsommation,
+  objectifPour, objectifPourDate, consommationObjectif, conformeSelonConsommation,
   resoudrePerimetreKpi, delaiGlobalDossierJoursOuvres,
   chargerCalendrier, type EtapeChargee,
 } from './kpi-performance';
@@ -268,11 +268,12 @@ describe('objectifs et seuils (ères de mesure)', () => {
     const general = objectifPour(objectifs, 'TECHNIQUE', 'CONSULTATION');
     expect(general.era).toBe('MINUTES');
     expect(general.delaiMinutes).toBe(240);
-    // Défaut : jours ouvrés de référence (ACCUEIL 1, TECHNIQUE 2, SANTE 2, COMPTA 1)
+    // Défaut : jours ouvrés de référence (§4 : ACCUEIL 0,5, COMPTABILITE 2,
+    // CONTROLE_MEDICAL 4, TECHNIQUE 4)
     const defaut = objectifPour([], 'CONTROLE_MEDICAL', 'X');
     expect(defaut.era).toBe('JOURS_OUVRES');
     expect(defaut.delaiJoursOuvres).toBe(OBJECTIFS_DEFAUT_JOURS_OUVRES.CONTROLE_MEDICAL);
-    expect(OBJECTIFS_DEFAUT_JOURS_OUVRES).toEqual({ ACCUEIL: 1, TECHNIQUE: 2, CONTROLE_MEDICAL: 2, COMPTABILITE: 1 });
+    expect(OBJECTIFS_DEFAUT_JOURS_OUVRES).toEqual({ ACCUEIL: 0.5, TECHNIQUE: 4, CONTROLE_MEDICAL: 4, COMPTABILITE: 2 });
     expect(OBJECTIFS_DEFAUT_MINUTES.ACCUEIL).toBe(30); // constante historique conservée
   });
 
@@ -303,6 +304,82 @@ describe('objectifs et seuils (ères de mesure)', () => {
   it('expose les seuils par défaut', () => {
     expect(SEUILS_DEFAUT.PROCHE_CIBLE).toBe(80);
     expect(SEUILS_DEFAUT.ACCUMULATION).toBe(20);
+  });
+});
+
+// ─── Versionnage par dates d'entrée en vigueur (évaluation par époque) ───────
+
+describe('objectifs versionnés — date d\u2019entrée en vigueur', () => {
+  const ancienne = {
+    service: 'COMPTABILITE', typeDossier: null, delaiMinutes: null, delaiJoursOuvres: 1,
+    valideDu: new Date(T0.getTime() - 30 * 24 * 60 * MIN), valideAu: new Date(T0.getTime() + 10 * 24 * 60 * MIN),
+  };
+  const nouvelle = {
+    service: 'COMPTABILITE', typeDossier: null, delaiMinutes: null, delaiJoursOuvres: 2,
+    valideDu: new Date(T0.getTime() + 10 * 24 * 60 * MIN), valideAu: null,
+  };
+
+  it('objectifPourDate résout la version en vigueur à la date de référence', () => {
+    // Avant la bascule : ancienne version (1 j ouvré)
+    const avant = objectifPourDate([ancienne, nouvelle], 'COMPTABILITE', null, T0);
+    expect(avant.era).toBe('JOURS_OUVRES');
+    expect(avant.delaiJoursOuvres).toBe(1);
+    // Après : nouvelle version (2 j ouvrés)
+    const apres = objectifPourDate([ancienne, nouvelle], 'COMPTABILITE', null, new Date(T0.getTime() + 15 * 24 * 60 * MIN));
+    expect(apres.delaiJoursOuvres).toBe(2);
+    // À l'instant exact de l'entrée en vigueur (valideDu ≤ date) : nouvelle
+    expect(objectifPourDate([ancienne, nouvelle], 'COMPTABILITE', null, nouvelle.valideDu!).delaiJoursOuvres).toBe(2);
+    // Version future non applicable avant sa date → repli sur les défauts §4
+    const future = {
+      service: 'ACCUEIL', typeDossier: null, delaiMinutes: null, delaiJoursOuvres: 5,
+      valideDu: new Date(T0.getTime() + 60 * 24 * 60 * MIN), valideAu: null,
+    };
+    expect(objectifPourDate([future], 'ACCUEIL', null, T0).delaiJoursOuvres)
+      .toBe(OBJECTIFS_DEFAUT_JOURS_OUVRES.ACCUEIL); // 0,5 jour (§4)
+    expect(objectifPourDate([future], 'ACCUEIL', null, future.valideDu!).delaiJoursOuvres).toBe(5);
+  });
+
+  it('calculerPerformance évalue chaque étape avec l\u2019objectif de SON époque', () => {
+    // Étape A fermée AVANT la bascule (48 h lundi→mercredi = 2 j ouvrés) :
+    // cible de l'époque 1 j → hors délais. Étape B fermée APRÈS (48 h) :
+    // cible nouvelle 2 j → dans les délais. Aucune conversion rétroactive.
+    const etapes = [
+      etape({ id: 'ea', dossierId: 'd-a', service: 'COMPTABILITE', userId: 'col1',
+        dateAffectation: T0, dateDebut: T0, dateFin: new Date(T0.getTime() + 48 * 60 * MIN) }),
+      etape({ id: 'eb', dossierId: 'd-b', service: 'COMPTABILITE', userId: 'col1',
+        dateAffectation: new Date(T0.getTime() + 11 * 24 * 60 * MIN), dateDebut: new Date(T0.getTime() + 11 * 24 * 60 * MIN),
+        dateFin: new Date(T0.getTime() + 11 * 24 * 60 * MIN + 48 * 60 * MIN) }),
+    ];
+    const perf = calculerPerformance(etapes, PERIODE, [ancienne, nouvelle], { inclureAnnuel: false });
+    expect(perf.totalTraites).toBe(2);
+    expect(perf.traitesHorsDelais).toBe(1);
+    expect(perf.traitesDansLesDelais).toBe(1);
+    const svc = perf.parService.find((s) => s.service === 'COMPTABILITE')!;
+    expect(svc.traitesHorsDelais).toBe(1);
+    expect(svc.traitesDansLesDelais).toBe(1);
+  });
+
+  it('cible demi-journée (ACCUEIL 0,5 j ouvré) : conforme à 0,5, dépassé à 1', () => {
+    const cible = { service: 'ACCUEIL', typeDossier: null, delaiMinutes: null, delaiJoursOuvres: 0.5 };
+    // 12 h réelles lundi 11:00 → mardi 11:00 (24 h) = 1 j ouvré… on veut des
+    // fractions : 12 h réelles intra-journée lundi = 0,5 j ouvré → conforme
+    const fermeMidi = etape({ id: 'e1', dossierId: 'd1', service: 'ACCUEIL', userId: 'c1',
+      dateAffectation: T0, dateDebut: T0, dateFin: new Date(T0.getTime() + 12 * 60 * MIN) });
+    // 24 h réelles (lundi 11:00 → mardi 11:00) = 1 j ouvré > 0,5 → dépassé
+    const fermeUnJour = etape({ id: 'e2', dossierId: 'd2', service: 'ACCUEIL', userId: 'c1',
+      dateAffectation: T0, dateDebut: T0, dateFin: new Date(T0.getTime() + 24 * 60 * MIN) });
+    const perf = calculerPerformance([fermeMidi, fermeUnJour], PERIODE, [cible], { inclureAnnuel: false });
+    expect(perf.traitesDansLesDelais).toBe(1);
+    expect(perf.traitesHorsDelais).toBe(1);
+    // Consommation directe : 240 min ouvrées / (0,5 j × 480) = 1 → conforme (marge)
+    expect(conformeSelonConsommation(consommationObjectif(
+      { era: 'JOURS_OUVRES', delaiMinutes: null, delaiJoursOuvres: 0.5 }, CALENDRIER_DEFAUT,
+      { ouvreMinutes: 240, calendaireMs: 240 * MIN },
+    ))).toBe(true);
+    expect(conformeSelonConsommation(consommationObjectif(
+      { era: 'JOURS_OUVRES', delaiMinutes: null, delaiJoursOuvres: 0.5 }, CALENDRIER_DEFAUT,
+      { ouvreMinutes: 481, calendaireMs: 481 * MIN },
+    ))).toBe(false);
   });
 });
 

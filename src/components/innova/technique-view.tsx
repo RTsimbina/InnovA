@@ -8,7 +8,7 @@
  *    déménagé dans « Mon tableau de bord » — elle n'apparaît plus ici ;
  *  - le tableau de bord secondaire du service (KPI, répartition, performance
  *    gestionnaires) est supprimé : les mêmes informations existent dans le
- *    module « KPI – Performance Collaborateurs » et la vue Direction ;
+ *    module « Performance des collaborateurs » et la vue Direction ;
  *  - l'onglet « Calcul du Ticket Modérateur » est SUPPRIMÉ (audit 2026-12,
  *    nettoyage §17) : doublon exact du simulateur d'actes de la vue
  *    Contrôle Santé (même endpoint /api/sante/simuler-acte, même moteur) —

@@ -151,7 +151,7 @@ export async function GET(request: NextRequest) {
             select: { dossierId: true, type: true, service: true, statutApres: true, dateAffectation: true },
           })
         : Promise.resolve([] as { dossierId: string; type: string; service: string; statutApres: string | null; dateAffectation: Date }[]),
-      chargerObjectifs(),
+      chargerObjectifs(undefined, periode),
       chargerCalendrier(),
     ]);
     const nomsSocietes = new Map(nomsSocietesBruts.map((s) => [s.id, s.nom]));

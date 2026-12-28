@@ -40,6 +40,10 @@ export interface KpiPerfBundle {
     totalAffectes: number;
     enCours: number;
     enRetard: number;
+    // §7 — dossiers distincts dans les délais / hors délais (le « hors délais »
+    // gagne pour un dossier avec au moins un dépassement dans la période).
+    traitesDansLesDelais?: number;
+    traitesHorsDelais?: number;
     // Durées en JOURS OUVRES (2 décimales) — unité homogène du module.
     delaiMoyenTraitementJoursOuvres: number | null;
     delaiMedianTraitementJoursOuvres: number | null;
@@ -62,8 +66,8 @@ export interface KpiPerfBundle {
 }
 
 export interface ObjectifsBundle {
-  enVigueur: { id: string; service: string; typeDossier: string | null; delaiMinutes: number | null; delaiJoursOuvres: number | null; valideDu: string; motif: string | null }[];
-  historique: { id: string; service: string; typeDossier: string | null; delaiMinutes: number | null; delaiJoursOuvres: number | null; valideDu: string; valideAu: string; motif: string | null }[];
+  enVigueur: { id: string; service: string; typeDossier: string | null; delaiMinutes: number | null; delaiJoursOuvres: number | null; valideDu: string; motif: string | null; creePar?: { nom: string } | null }[];
+  historique: { id: string; service: string; typeDossier: string | null; delaiMinutes: number | null; delaiJoursOuvres: number | null; valideDu: string; valideAu: string; motif: string | null; creePar?: { nom: string } | null }[];
 }
 
 export interface CalendrierKpiUI {

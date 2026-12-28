@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
     const filtres: FiltresKpi = { userId };
     const [etapes, objectifs, calendrier] = await Promise.all([
       chargerEtapesPeriode(periode, filtres),
-      chargerObjectifs(),
+      chargerObjectifs(undefined, periode),
       chargerCalendrier(),
     ]);
     const moi = await db.utilisateur.findUnique({

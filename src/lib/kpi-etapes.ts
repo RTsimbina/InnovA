@@ -82,17 +82,19 @@ export const OBJECTIFS_DEFAUT_MINUTES: Record<ServiceKpi, number> = {
 };
 
 /**
- * Délais cibles de RÉFÉRENCE en JOURS OUVRES (demande du 28/12/2026) — repli
- * du moteur pour un service sans objectif en base et valeurs proposées par
- * l'interface d'administration. CONFIGURABLES : l'Administrateur les ajuste
- * via KPI → Objectifs (versions tracées, historique conservé) ou le script
+ * Délais cibles de RÉFÉRENCE en JOURS OUVRES (demande « Refonte du KPI », §4)
+ * — repli du moteur pour un service sans objectif en base et valeurs
+ * proposées par l'interface d'administration :
+ *   ACCUEIL 0,5 · COMPTABILITE 2 · CONTROLE_MEDICAL 4 · TECHNIQUE 4.
+ * CONFIGURABLES : l'Administrateur les ajuste via KPI → Objectifs (versions
+ * tracées avec date d'entrée en vigueur, historique conservé) ou le script
  * de validation tracée (npm run kpi:valider).
  */
 export const OBJECTIFS_DEFAUT_JOURS_OUVRES: Record<ServiceKpi, number> = {
-  ACCUEIL: 1,
-  TECHNIQUE: 2,
-  CONTROLE_MEDICAL: 2,
-  COMPTABILITE: 1,
+  ACCUEIL: 0.5,
+  TECHNIQUE: 4,
+  CONTROLE_MEDICAL: 4,
+  COMPTABILITE: 2,
 };
 
 /** Seuils d'alerte par défaut (typeAlerte → valeur), par service + GLOBAL. */

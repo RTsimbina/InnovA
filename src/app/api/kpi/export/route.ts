@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
 
     const [etapes, objectifs, seuils, noms, auditNom, calendrier] = await Promise.all([
       chargerEtapesPeriode(periode, filtres),
-      chargerObjectifs(),
+      chargerObjectifs(undefined, periode),
       chargerSeuils(),
       nomsCollaborateurs(),
       getUserInfoFromRequest(request).then((u) => u.nom).catch(() => ''),
@@ -53,6 +53,9 @@ export async function GET(request: NextRequest) {
       periode: `${periode.debut.toLocaleDateString('fr-FR')} — ${periode.fin.toLocaleDateString('fr-FR')}`,
       generePar: auditNom,
       global, alertes,
+      // §9 — objectifs applicables à la période analysée (dates d'entrée en
+      // vigueur inclues, unité d'origine conservée).
+      objectifs,
     };
 
     if (format === 'pdf') {

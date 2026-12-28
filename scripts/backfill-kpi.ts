@@ -40,15 +40,15 @@ function transitions(dossier: { historique: string }): EntreeHistorique[] {
 }
 
 async function seedReferentiel(): Promise<void> {
-  // Délais cibles de RÉFÉRENCE en JOURS OUVRES (décision métier 28/12/2026) :
-  // ACCUEIL 1 j, COMPTABILITE 1 j, CONTROLE_MEDICAL 2 j, TECHNIQUE 2 j.
+  // Délais cibles de RÉFÉRENCE en JOURS OUVRES (demande « Refonte du KPI » §4) :
+  // ACCUEIL 0,5 j, COMPTABILITE 2 j, CONTROLE_MEDICAL 4 j, TECHNIQUE 4 j.
   // Aucune conversion des versions existantes (ère minutes conservée telle
   // quelle) : ce seed ne s'applique qu'en l'ABSENCE d'objectif en vigueur.
   const objectifs = [
-    { service: 'ACCUEIL', delaiJoursOuvres: 1 },
-    { service: 'TECHNIQUE', delaiJoursOuvres: 2 },
-    { service: 'CONTROLE_MEDICAL', delaiJoursOuvres: 2 },
-    { service: 'COMPTABILITE', delaiJoursOuvres: 1 },
+    { service: 'ACCUEIL', delaiJoursOuvres: 0.5 },
+    { service: 'TECHNIQUE', delaiJoursOuvres: 4 },
+    { service: 'CONTROLE_MEDICAL', delaiJoursOuvres: 4 },
+    { service: 'COMPTABILITE', delaiJoursOuvres: 2 },
   ];
   for (const o of objectifs) {
     const existant = await db.objectifDelai.findFirst({ where: { service: o.service, typeDossier: null, valideAu: null } });
