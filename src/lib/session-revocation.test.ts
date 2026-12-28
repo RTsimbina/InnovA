@@ -27,8 +27,12 @@ const dbMock = vi.hoisted(() => ({
   assure: { findFirst: vi.fn() },
   entrepriseContact: { findFirst: vi.fn() },
   utilisateur: { findUnique: vi.fn() },
-  // Matrice d'accès (étape 4 d'authorizeRequest) : aucune surcharge en tests
-  permissionUtilisateur: { findMany: vi.fn(async () => []) },
+  // Matrice d'accès (étape 4 d'authorizeRequest) : aucune surcharge en tests.
+  // Typage explicite des lignes — sinon vi.fn(async () => []) infère never[]
+  // et mockResolvedValue([...]) est refusé par TypeScript.
+  permissionUtilisateur: {
+    findMany: vi.fn(async (): Promise<{ vue: string; niveau: string }[]> => []),
+  },
 }));
 
 const bcryptMock = vi.hoisted(() => ({
@@ -73,6 +77,7 @@ vi.mock('next-auth/jwt', () => ({ getToken: jwtMock.getToken }));
 
 import { authOptions } from './auth';
 import { authorizeRequest } from './authorize';
+import { invaliderCachePermissions } from './permissions-utilisateur';
 import {
   estSessionRevoquee,
   verifierSessionUtilisateur,
@@ -291,6 +296,14 @@ describe('authorizeRequest — porte de révocation centralisée', () => {
     } as never;
   }
 
+  beforeEach(() => {
+    // Étape 4 d'authorizeRequest (matrice des accès) : le cache TTL de la
+    // matrice est PURGÉ à chaque test — sans quoi un test précédent (même
+    // userId) contaminerait la décision (cache par compte, TTL 15 s).
+    dbMock.permissionUtilisateur.findMany.mockResolvedValue([]);
+    invaliderCachePermissions();
+  });
+
   it('utilisateur désactivé + JWT signé valide → 401 (aucune opération protégée)', async () => {
     jwtMock.getToken.mockResolvedValue({ id: 'u1', role: 'ADMINISTRATEUR', sessionVersion: 1 });
     dbMock.utilisateur.findUnique.mockResolvedValue({ actif: false, sessionVersion: 2 });
@@ -315,5 +328,28 @@ describe('authorizeRequest — porte de révocation centralisée', () => {
 
     const r = await authorizeRequest(requete('/api/utilisateurs'));
     expect(r.authorized).toBe(true);
+  });
+
+  it('matrice des accès : surcharge AUCUN posée par l\u2019admin → 403 même pour une session valide', async () => {
+    jwtMock.getToken.mockResolvedValue({ id: 'u1', role: 'ADMINISTRATEUR', sessionVersion: 3 });
+    dbMock.utilisateur.findUnique.mockResolvedValue({ actif: true, sessionVersion: 3 });
+    dbMock.permissionUtilisateur.findMany.mockResolvedValue([
+      { vue: 'utilisateurs', niveau: 'AUCUN' },
+    ]);
+
+    const r = await authorizeRequest(requete('/api/utilisateurs'));
+    expect(r.authorized).toBe(false);
+    expect(r.status).toBe(403);
+    expect(r.error).toContain('Accès');
+  });
+
+  it('matrice illisible (base indisponible) → 503 fail-closed, jamais d\u2019ouverture', async () => {
+    jwtMock.getToken.mockResolvedValue({ id: 'u1', role: 'ADMINISTRATEUR', sessionVersion: 3 });
+    dbMock.utilisateur.findUnique.mockResolvedValue({ actif: true, sessionVersion: 3 });
+    dbMock.permissionUtilisateur.findMany.mockRejectedValue(new Error('base indisponible'));
+
+    const r = await authorizeRequest(requete('/api/utilisateurs'));
+    expect(r.authorized).toBe(false);
+    expect(r.status).toBe(503);
   });
 });
