@@ -2,10 +2,12 @@ import 'dotenv/config';
 /**
  * R4 — Validation TRACÉE des délais cibles et seuils d'alerte du module KPI.
  * ────────────────────────────────────────────────────────────────────────────
- * Rend explicites en base les valeurs proposées par le module (jusqu'ici
- * implicites via les constantes OBJECTIFS_DEFAUT_MINUTES / SEUILS_DEFAUT) :
- *   - ObjectifDelai : ACCUEIL 30 min, TECHNIQUE 240, CONTROLE_MEDICAL 240,
- *     COMPTABILITE 120 (version créée, versionnée comme via l'API) ;
+ * Rend explicites en base les valeurs de référence proposées par la demande
+ * « Refonte du KPI » (§4) — jusqu'ici implicites via les constantes
+ * OBJECTIFS_DEFAUT_JOURS_OUVRES / SEUILS_DEFAUT :
+ *   - ObjectifDelai : ACCUEIL 0,5 jour, COMPTABILITE 2 jours,
+ *     CONTROLE_MEDICAL 4 jours, TECHNIQUE 4 jours (versions créées en JOURS
+ *     OUVRES, versionnées comme via l'API) ;
  *   - SeuilAlerteKpi : PROCHE_CIBLE 80 %, ACCUMULATION 20, DEGRADATION 10,
  *     HAUSSE_RETOURS 10 % — pour GLOBAL et chacun des 4 services.
  * Chaque écriture est journalisée dans HistoriqueParametre (audit immuable,
@@ -32,10 +34,10 @@ const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.
 // ─── Référentiel validé (R4) — miroir des constantes du module KPI ───────────
 
 const OBJECTIFS_VALIDES = [
-  { service: 'ACCUEIL', delaiMinutes: 30 },
-  { service: 'TECHNIQUE', delaiMinutes: 240 },
-  { service: 'CONTROLE_MEDICAL', delaiMinutes: 240 },
-  { service: 'COMPTABILITE', delaiMinutes: 120 },
+  { service: 'ACCUEIL', delaiJoursOuvres: 0.5 },
+  { service: 'TECHNIQUE', delaiJoursOuvres: 4 },
+  { service: 'CONTROLE_MEDICAL', delaiJoursOuvres: 4 },
+  { service: 'COMPTABILITE', delaiJoursOuvres: 2 },
 ] as const;
 
 const SEUILS_VALIDES = {
@@ -47,7 +49,7 @@ const SEUILS_VALIDES = {
 
 const SERVICES = ['GLOBAL', 'ACCUEIL', 'TECHNIQUE', 'CONTROLE_MEDICAL', 'COMPTABILITE'] as const;
 
-const MOTIF_DEFAUT = 'Validation des délais cibles et seuils d\u2019alerte (R4) — décision direction';
+const MOTIF_DEFAUT = 'Bascule des délais cibles en jours ouvrés (demande Refonte du KPI §4) — ACCUEIL 0,5, COMPTABILITE 2, CONTROLE_MEDICAL 4, TECHNIQUE 4';
 
 // ─── Arguments ───────────────────────────────────────────────────────────────
 
@@ -122,8 +124,11 @@ async function main(): Promise<void> {
       where: { service: o.service, typeDossier: null, valideAu: null },
       orderBy: { valideDu: 'desc' },
     });
-    if (enVigueur && enVigueur.delaiMinutes !== o.delaiMinutes) {
-      conflits.push(`Objectif ${o.service} : ${enVigueur.delaiMinutes} min en vigueur ≠ ${o.delaiMinutes} min validées`);
+    if (enVigueur && enVigueur.delaiJoursOuvres !== o.delaiJoursOuvres) {
+      const actuel = enVigueur.delaiJoursOuvres !== null
+        ? `${enVigueur.delaiJoursOuvres} jour(s) ouvrés`
+        : `${enVigueur.delaiMinutes} min (objectif ère historique)`;
+      conflits.push(`Objectif ${o.service} : ${actuel} ≠ ${o.delaiJoursOuvres} jour(s) ouvrés validés`);
     }
   }
   for (const service of SERVICES) {
@@ -140,23 +145,26 @@ async function main(): Promise<void> {
     console.error('Divergences détectées avec les valeurs déjà en base (aucune écriture faite) :');
     for (const c of conflits) console.error(`  × ${c}`);
     console.error('\nRelancez avec --force pour appliquer le versionnage de l\u2019API');
-    console.error('(fermeture de la version en vigueur + création tracée, audit MODIFICATION),');
+    console.error('(fermeture de la version en vigueur + création tracée en JOURS OUVRES, audit MODIFICATION),');
     console.error('ou ajustez les valeurs depuis l\u2019interface KPI → Objectifs.');
     process.exit(1);
   }
 
-  // ── 2. Objectifs ────────────────────────────────────────────────────────────
+  // ── 2. Objectifs (bascule en JOURS OUVRES — versionnage, anciennes valeurs
+  //      conservées dans leur unité d'origine) ────────────────────────────────
   let objectifsCrees = 0;
   for (const o of OBJECTIFS_VALIDES) {
     const enVigueur = await db.objectifDelai.findFirst({
       where: { service: o.service, typeDossier: null, valideAu: null },
       orderBy: { valideDu: 'desc' },
     });
-    if (enVigueur && enVigueur.delaiMinutes === o.delaiMinutes) {
-      console.log(`  = Objectif ${o.service} : déjà ${o.delaiMinutes} min — ignoré`);
+    if (enVigueur && enVigueur.delaiJoursOuvres === o.delaiJoursOuvres) {
+      console.log(`  = Objectif ${o.service} : déjà ${o.delaiJoursOuvres} jour(s) ouvrés — ignoré`);
       continue;
     }
-    const ancienne = enVigueur?.delaiMinutes ?? null;
+    const ancienne = enVigueur
+      ? (enVigueur.delaiJoursOuvres !== null ? `${enVigueur.delaiJoursOuvres} j ouvrés` : `${enVigueur.delaiMinutes} min (historique)`)
+      : null;
     const now = new Date();
     const cree = await db.$transaction(async (tx) => {
       if (enVigueur) {
@@ -166,7 +174,8 @@ async function main(): Promise<void> {
         data: {
           service: o.service,
           typeDossier: null,
-          delaiMinutes: o.delaiMinutes,
+          delaiJoursOuvres: o.delaiJoursOuvres,
+          delaiMinutes: null,
           valideDu: now,
           motif,
           creeParId: auteur.id,
@@ -174,14 +183,14 @@ async function main(): Promise<void> {
       });
     });
     await journaliser({
-      entite: 'ObjectifDelai', entiteId: cree.id, champ: 'delaiMinutes',
-      ancienneValeur: ancienne, nouvelleValeur: o.delaiMinutes,
+      entite: 'ObjectifDelai', entiteId: cree.id, champ: 'delaiJoursOuvres',
+      ancienneValeur: ancienne, nouvelleValeur: o.delaiJoursOuvres,
       action: ancienne === null ? 'CREATION' : 'MODIFICATION',
-      objet: `Délai cible ${o.service}`, motif,
+      objet: `Délai cible ${o.service} (jours ouvrés)`, motif,
       modifiePar: auteur.nom, modifieParId: auteur.id,
     });
     objectifsCrees++;
-    console.log(`  + Objectif ${o.service} : ${o.delaiMinutes} min${ancienne === null ? ' (créé)' : ` (remplace ${ancienne} min)`}`);
+    console.log(`  + Objectif ${o.service} : ${o.delaiJoursOuvres} jour(s) ouvrés${ancienne === null ? ' (créé)' : ` (remplace ${ancienne})`}`);
   }
 
   // ── 3. Seuils (GLOBAL + 4 services × 4 types) ───────────────────────────────

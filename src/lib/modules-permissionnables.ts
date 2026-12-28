@@ -69,7 +69,7 @@ export const MODULES_PERMISSIONNABLES: ModulePermissionnable[] = [
   { key: 'permissions', label: 'Accès & Permissions', section: 'CONFIGURATION' },
   { key: 'configuration', label: 'Configuration Bots', section: 'CONFIGURATION' },
   { key: 'journal', label: 'Journal de Bord', section: 'CONFIGURATION' },
-  { key: 'kpi-collaborateurs', label: 'KPI – Performance Collaborateurs', section: 'CONFIGURATION' },
+  { key: 'kpi-collaborateurs', label: 'Performance des collaborateurs', section: 'CONFIGURATION' },
   { key: 'ia', label: 'Intelligence IA', section: 'IA' },
   { key: 'chat', label: 'Assistant IA', section: 'IA' },
   { key: 'portail', label: 'Portail Client', section: 'CLIENT' },

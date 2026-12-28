@@ -54,6 +54,8 @@ model Utilisateur {
   suspensionsKpi EtapeSuspension[] @relation("SuspensionsUtilisateur")
   objectifsKpi   ObjectifDelai[]   @relation("ObjectifsUtilisateur")
   seuilsKpi      SeuilAlerteKpi[]  @relation("SeuilsUtilisateur")
+  joursFeriesKpi JourFerie[]       @relation("JoursFeriesUtilisateur")
+  calendrierKpi  CalendrierKpi[]   @relation("CalendrierKpiModifiePar")
   // ─── Gestion des accès — permissions individuelles (matrice) ─────────────
   permissionsAccordees PermissionUtilisateur[]
   // ─── Workflow REÇU 2026-12 — dispatching technique + notifications ────────
@@ -936,14 +938,28 @@ model EtapeSuspension {
 /// Délai cible de traitement, VERSIONNÉ : toute modification ferme la version
 /// en vigueur (valideAu = now) et crée une nouvelle ligne — l'historique des
 /// anciennes valeurs est conservé pour recalculer les KPI d'époque.
+///
+/// DEUX ÈRES DE MESURE (bascule « jours ouvrés » 28/12/2026) :
+///   - ère HISTORIQUE : delaiMinutes (minutes CALENDARIES de temps actif) —
+///     les versions antérieures conservent leur valeur et leur unité ; les
+///     performances de leur période restent évaluées en minutes, sans
+///     conversion aveugle ;
+///   - ère ACTUELLE : delaiJoursOuvres (JOURS OUVRES — jours travaillés du
+///     calendrier de l'entreprise, week-ends et jours fériés exclus,
+///     suspensions déduites) — saisie admin via l'interface ou le script de
+///     validation tracée.
+/// EXACTEMENT UNE des deux colonnes est renseignée (CHECK en migration).
 model ObjectifDelai {
   id           String   @id @default(cuid())
   /// ACCUEIL | TECHNIQUE | CONTROLE_MEDICAL | COMPTABILITE
   service      String
   /// Restriction optionnelle à un type de dossier ; NULL = tous les types
   typeDossier  String?
-  /// Délai cible en minutes (ex. ACCUEIL 30, TECHNIQUE 240, COMPTABILITE 120)
-  delaiMinutes Int
+  /// Ère historique : délai cible en minutes calendaires (ex. ACCUEIL 30,
+  /// TECHNIQUE 240) — NULL sur les versions créées en jours ouvrés
+  delaiMinutes Int?
+  /// Ère actuelle : délai cible en jours ouvrés (ex. ACCUEIL 1, TECHNIQUE 2)
+  delaiJoursOuvres Float?
   valideDu     DateTime @default(now())
   /// NULL = version en vigueur
   valideAu     DateTime?
@@ -953,6 +969,42 @@ model ObjectifDelai {
   creeParId    String
 
   @@index([service, valideDu])
+}
+
+/// Calendrier de travail du module KPI (unité « jours ouvrés ») : jours de la
+/// semaine travaillés par l'entreprise et minutes ouvrées d'une journée
+/// complète (précision interne : les durées sont mesurées en MINUTES OUVREES
+/// puis converties en jours ouvrés pour l'affichage, conversion unique en fin
+/// d'agrégation). SINGLETON : une seule ligne (id fixe "calendrier-kpi"),
+/// modifiable par l'ADMINISTRATEUR via /api/kpi/calendrier (journalisé).
+model CalendrierKpi {
+  id                  String   @id @default("calendrier-kpi")
+  /// Jours travaillés de la semaine, ex. "1,2,3,4,5" = lundi au vendredi
+  /// (ISO : 1 = lundi … 7 = dimanche). Samedi/dimanche exclus par défaut.
+  joursTravailles     String   @default("1,2,3,4,5")
+  /// Minutes ouvrées d'une journée complète (480 = 8 h) — base de conversion
+  /// minutes ouvrées → jours ouvrés
+  minutesParJourOuvre Int      @default(480)
+  modifiePar          Utilisateur? @relation("CalendrierKpiModifiePar", fields: [modifieParId], references: [id])
+  modifieParId        String?
+  updatedAt           DateTime @updatedAt
+}
+
+/// Jours fériés du calendrier de travail (exclus du temps ouvré). Tenus par
+/// l'Administrateur (KPI → Objectifs → Calendrier de travail) ; la
+/// désactivation (actif = false) préserve l'historique sans suppression.
+model JourFerie {
+  id        String   @id @default(cuid())
+  /// Date du jour férié (colonne DATE, minuit UTC)
+  date      DateTime @db.Date @unique
+  libelle   String
+  /// false = conservé pour l'historique mais exclu du calendrier courant
+  actif     Boolean  @default(true)
+  creePar   Utilisateur? @relation("JoursFeriesUtilisateur", fields: [creeParId], references: [id])
+  creeParId String?
+  createdAt DateTime @default(now())
+
+  @@index([actif, date])
 }
 
 /// Seuil d'alerte configurable PAR SERVICE. Valeurs par défaut semées au

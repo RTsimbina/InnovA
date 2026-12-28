@@ -97,11 +97,11 @@ function tableauAlertes(titre: string, lignes: string, couleur: string): string 
 /** HTML du digest — 100 % échappé par construction (numéros et services du référentiel). */
 export function genererHtmlAlertesKpi(periode: PeriodeKpi, alertes: AlertesKpi): string {
   const periodeTxt = `${periode.debut.toLocaleDateString('fr-FR')} — ${periode.fin.toLocaleDateString('fr-FR')}`;
-  // Jours écoulés depuis la prise en charge — même unité jour que le module
-  // (durées < 24 h conservées : 0,5 jour = 12 h).
-  const detailDossier = (a: { pourcentageObjectif: number; joursEcoules: number }) => {
-    const j = a.joursEcoules.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
-    return `${a.pourcentageObjectif} % de l'objectif — ${j} ${j === '1' ? 'jour' : 'jours'} écoulé${j === '1' ? '' : 's'}`;
+  // Jours OUVRES écoulés depuis la prise en charge — même unité jour ouvré que
+  // le module (durées < 1 jour ouvré conservées : 0,5 j ouvré = 4 h ouvrées).
+  const detailDossier = (a: { pourcentageObjectif: number; joursOuvresEcoules: number }) => {
+    const j = a.joursOuvresEcoules.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+    return `${a.pourcentageObjectif} % de l'objectif — ${j} ${j === '1' ? 'jour ouvré' : 'jours ouvrés'} écoulé${j === '1' ? '' : 's'}`;
   };
   const depasses = alertes.dossiersDepasses
     .slice(0, 15)

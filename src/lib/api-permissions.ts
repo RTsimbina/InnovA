@@ -176,6 +176,11 @@ export const API_PERMISSIONS: Record<
     roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE'],
     only: ['GET'],
   },
+  '/api/kpi/calendrier': {
+    // Calendrier de travail (jours ouvrés) : paramétrage du module,
+    // ADMINISTRATEUR uniquement — consommation par le moteur (chargerCalendrier).
+    roles: ['ADMINISTRATEUR'],
+  },
   '/api/kpi/objectifs': {
     roles: ['ADMINISTRATEUR'],
   },

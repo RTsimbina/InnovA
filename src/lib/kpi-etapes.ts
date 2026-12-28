@@ -68,12 +68,33 @@ export const ROLE_PAR_SERVICE: Record<ServiceKpi, string> = {
   COMPTABILITE: 'COMPTABILITE',
 };
 
-/** Objectifs par défaut (minutes) — semés à l'installation, modifiables. */
+/**
+ * Objectifs PAR DÉFAUT de l'ère HISTORIQUE (minutes calendaires) — conservés
+ * uniquement pour l'évaluation des versions d'objectifs antérieures à la
+ * bascule « jours ouvrés » du 28/12/2026 ; ils ne servent plus de repli pour
+ * les services sans objectif en base (le repli actuel est en jours ouvrés).
+ */
 export const OBJECTIFS_DEFAUT_MINUTES: Record<ServiceKpi, number> = {
   ACCUEIL: 30,
   TECHNIQUE: 240,
   CONTROLE_MEDICAL: 240,
   COMPTABILITE: 120,
+};
+
+/**
+ * Délais cibles de RÉFÉRENCE en JOURS OUVRES (demande « Refonte du KPI », §4)
+ * — repli du moteur pour un service sans objectif en base et valeurs
+ * proposées par l'interface d'administration :
+ *   ACCUEIL 0,5 · COMPTABILITE 2 · CONTROLE_MEDICAL 4 · TECHNIQUE 4.
+ * CONFIGURABLES : l'Administrateur les ajuste via KPI → Objectifs (versions
+ * tracées avec date d'entrée en vigueur, historique conservé) ou le script
+ * de validation tracée (npm run kpi:valider).
+ */
+export const OBJECTIFS_DEFAUT_JOURS_OUVRES: Record<ServiceKpi, number> = {
+  ACCUEIL: 0.5,
+  TECHNIQUE: 4,
+  CONTROLE_MEDICAL: 4,
+  COMPTABILITE: 2,
 };
 
 /** Seuils d'alerte par défaut (typeAlerte → valeur), par service + GLOBAL. */

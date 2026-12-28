@@ -27,11 +27,13 @@ import {
   enregistrerRetourCorrection, ouvrirEtapeControleMedical, fermerEtapeControleMedical,
 } from '@/lib/kpi-etapes';
 import {
-  chargerEtapesPeriode, chargerObjectifs, chargerSeuils, calculerPerformance,
-  calculerAlertes, objectifPour,
+  chargerEtapesPeriode, chargerObjectifs, chargerSeuils, chargerCalendrier,
+  calculerPerformance, calculerAlertes, objectifPour, objectifPourDate,
 } from '@/lib/kpi-performance';
+import type { ObjectifLigne } from '@/lib/kpi-performance';
 import { genererExcelKpi } from '@/lib/kpi-export';
 import { calculerDetailCollaborateur, type EtapeDetail } from '@/lib/kpi-detail';
+import { MoteurJoursOuvres } from './jours-ouvres';
 
 const URL_RECETTE = process.env.DATABASE_URL_RECETTE ?? process.env.DATABASE_URL;
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: URL_RECETTE }) });
@@ -180,7 +182,13 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
     const periode = { debut: new Date(Date.now() - 24 * 3600 * 1000), fin: new Date(Date.now() + 24 * 3600 * 1000) };
     // Les étapes de COL1 uniquement (identité compte — même chargeur que la route)
     const etapes = await chargerEtapesPeriode(periode, { societeId: SOC, userId: COL1 });
-    const objectifs = await chargerObjectifs();
+    // Objectifs INJECTÉS (indépendants de l'état de la base de recette partagée) :
+    // ère HISTORIQUE ACCUEIL 30 min → la fiche doit afficher la cible en minutes
+    // sans conversion (limite signalée), et ère actuelle COMPTABILITE 1 j ouvré.
+    const objectifs: ObjectifLigne[] = [
+      { service: 'ACCUEIL', typeDossier: null, delaiMinutes: 30, delaiJoursOuvres: null },
+      { service: 'COMPTABILITE', typeDossier: null, delaiMinutes: null, delaiJoursOuvres: 1 },
+    ];
     const [societes, retoursBruts] = await Promise.all([
       db.societe.findMany({ where: { id: { in: [...new Set(etapes.map((e) => e.dossier.societeId))] } }, select: { id: true, nom: true } }),
       db.etapeTraitement.findMany({
@@ -201,18 +209,22 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
     expect(fiche.traites.total).toBeGreaterThanOrEqual(1);
     expect(fiche.traites.lignes.some((l) => l.dossierId === D1)).toBe(true);
     const ligne = fiche.traites.lignes.find((l) => l.dossierId === D1)!;
-    // Délai en JOURS (0,xx j pour un traitement de quelques minutes)
-    expect(ligne.delaiJours).toBeLessThan(1);
-    expect(ligne.delaiCibleJours).toBeLessThan(1); // cible 30 min = 0,02 j
+    // Délai en JOURS OUVRES (0,xx j ouvré pour un traitement de quelques minutes)
+    expect(ligne.delaiJoursOuvres).toBeLessThan(1);
+    // Cible ACCUEIL ère historique (30 min calendaires) : affichée SANS conversion
+    expect(ligne.delaiCibleJoursOuvres).toBeNull();
+    expect(ligne.delaiCibleHistoriqueMinutes).toBe(30);
     expect(ligne.societe).toBe('Recette KPI Intégration');
     // Historique : les interventions de COL1 sur D1 (traitement + retour éventuel)
     expect(fiche.interventionsParDossier[D1].length).toBeGreaterThanOrEqual(1);
-    expect(fiche.interventionsParDossier[D1].every((i) => i.dureeJours === null || i.dureeJours < 1)).toBe(true);
+    expect(fiche.interventionsParDossier[D1].every((i) => i.dureeJoursOuvres === null || i.dureeJoursOuvres < 1)).toBe(true);
   }, 30000);
 
   it('alertes : dossier dépassant son délai cible détecté', async () => {
-    // D2 : ouvrir une étape ACCUEIL vieillie artificiellement (cible 30 min)
-    const vieux = new Date(Date.now() - 120 * 60 * 1000);
+    // D2 : ouvrir une étape ACCUEIL vieillie artificiellement (8 jours calendaires)
+    // — au-delà de TOUTE cible possible (ère historique 30 min comme ère actuelle
+    // 2 jours ouvrés), quel que soit l'objectif en vigueur sur la base partagée.
+    const vieux = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
     await db.etapeTraitement.create({
       data: {
         dossierId: D2, service: 'ACCUEIL', userId: COL1,
@@ -267,13 +279,121 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
     const historique = await db.objectifDelai.findMany({ where: { service: 'TECHNIQUE', valideAu: { not: null } } });
     expect(historique.length).toBeGreaterThanOrEqual(1);
     expect(await db.objectifDelai.count({ where: { id: nouvelle.id, valideAu: null } })).toBe(1);
-    expect(objectifPour([{ service: 'TECHNIQUE', typeDossier: null, delaiMinutes: 180 }], 'TECHNIQUE', 'CONSULTATION')).toBe(180);
+    const effet = objectifPour([{ service: 'TECHNIQUE', typeDossier: null, delaiMinutes: 180, delaiJoursOuvres: null }], 'TECHNIQUE', 'CONSULTATION');
+    expect(effet.era).toBe('MINUTES');
+    expect(effet.delaiMinutes).toBe(180);
     // Journal immuable : la ligne d'audit existe
     const audit = await db.historiqueParametre.findFirst({
       where: { entite: 'ObjectifDelai', entiteId: nouvelle.id, champ: 'delaiMinutes' },
     });
     expect(audit).not.toBeNull();
     expect(audit?.nouvelleValeur).toContain('180');
+  }, 30000);
+
+  it('bascule jours ouvrés : création d’un objectif ère ACTUELLE (versionnage + journal + era)', async () => {
+    const request = new Request('http://localhost/api/kpi/objectifs', {
+      method: 'POST', headers: { 'user-agent': 'vitest-int' },
+    });
+    const precedente = await db.objectifDelai.findFirst({ where: { service: 'COMPTABILITE', typeDossier: null, valideAu: null } });
+    const creee = await db.$transaction(async (tx) => {
+      if (precedente) {
+        await tx.objectifDelai.update({ where: { id: precedente.id }, data: { valideAu: new Date() } });
+      }
+      const cree = await tx.objectifDelai.create({
+        data: { service: 'COMPTABILITE', typeDossier: null, delaiJoursOuvres: 1, delaiMinutes: null, motif: 'Bascule jours ouvrés — test recette', creeParId: ADMIN },
+      });
+      await logParametreChange({
+        entite: 'ObjectifDelai', entiteId: cree.id, champ: 'delaiJoursOuvres',
+        ancienneValeur: precedente ? (precedente.delaiJoursOuvres ?? `${precedente.delaiMinutes} min`) : null,
+        nouvelleValeur: 1,
+        modifiePar: 'Admin Recette', modifieParId: ADMIN,
+        action: 'MODIFICATION', module: 'KPI',
+        objet: 'Délai cible COMPTABILITE (jours ouvrés)', motif: 'Bascule jours ouvrés — test recette', request,
+      });
+      return cree;
+    });
+    // Exactement une unité renseignée (CHECK en base) et ère actuelle résolue
+    expect(creee.delaiJoursOuvres).toBe(1);
+    expect(creee.delaiMinutes).toBeNull();
+    const effet = objectifPour([
+      { service: 'COMPTABILITE', typeDossier: null, delaiMinutes: null, delaiJoursOuvres: 1 },
+    ], 'COMPTABILITE', null);
+    expect(effet.era).toBe('JOURS_OUVRES');
+    expect(effet.delaiJoursOuvres).toBe(1);
+    // Journal immuable : audit champ delaiJoursOuvres
+    const audit = await db.historiqueParametre.findFirst({
+      where: { entite: 'ObjectifDelai', entiteId: creee.id, champ: 'delaiJoursOuvres' },
+    });
+    expect(audit).not.toBeNull();
+  }, 30000);
+
+  it('date d\u2019entrée en vigueur future : l\u2019objectif actuel reste en vigueur jusque-là (§6)', async () => {
+    // Périmètre de test ISOLÉ via un type de dossier dédié (aucune collision
+    // avec les objectifs globaux de la base de recette).
+    const TYPE_TEST = 'EFFET_FUTUR_TEST';
+    const nettoyage = () => db.objectifDelai.deleteMany({ where: { service: 'ACCUEIL', typeDossier: TYPE_TEST } });
+    await nettoyage();
+
+    // Version actuelle (immédiate) + version à effet FUTUR (+30 jours)
+    const actuelle = await db.objectifDelai.create({
+      data: { service: 'ACCUEIL', typeDossier: TYPE_TEST, delaiJoursOuvres: 1, delaiMinutes: null, motif: 'Version actuelle — test effet futur', creeParId: ADMIN },
+    });
+    const futur = await db.objectifDelai.create({
+      data: {
+        service: 'ACCUEIL', typeDossier: TYPE_TEST, delaiJoursOuvres: 3, delaiMinutes: null,
+        valideDu: new Date(Date.now() + 30 * 24 * 3600 * 1000),
+        motif: 'Décision programmée — test effet futur', creeParId: ADMIN,
+      },
+    });
+    // Mise en cohérence du versionnage : l'actuelle ferme au jour de l'effet futur
+    await db.objectifDelai.update({ where: { id: actuelle.id }, data: { valideAu: futur.valideDu } });
+
+    try {
+      // Sans fenêtre : SEULE la version applicable maintenant est chargée
+      const maintenantChargees = await chargerObjectifs();
+      const accueilMaintenant = maintenantChargees.filter((o) => o.service === 'ACCUEIL' && o.typeDossier === TYPE_TEST);
+      expect(accueilMaintenant).toHaveLength(1);
+      expect(accueilMaintenant[0].delaiJoursOuvres).toBe(1);
+      // La version future est bien en base (valideAu nul) mais pas encore applicable
+      expect(await db.objectifDelai.count({ where: { id: futur.id, valideAu: null } })).toBe(1);
+
+      // Avec fenêtre recouvrant les deux dates : les DEUX versions sont chargées
+      const fenetre = { debut: new Date(Date.now() - 24 * 3600 * 1000), fin: new Date(Date.now() + 40 * 24 * 3600 * 1000) };
+      const periodeChargees = await chargerObjectifs(undefined, fenetre);
+      expect(periodeChargees.filter((o) => o.service === 'ACCUEIL' && o.typeDossier === TYPE_TEST)).toHaveLength(2);
+
+      // Résolution par époque : 1 j ouvré aujourd'hui, 3 j ouvrés après l'effet
+      const lignes = periodeChargees.filter((o) => o.service === 'ACCUEIL' && o.typeDossier === TYPE_TEST);
+      expect(objectifPourDate(lignes, 'ACCUEIL', TYPE_TEST, new Date()).delaiJoursOuvres).toBe(1);
+      expect(objectifPourDate(lignes, 'ACCUEIL', TYPE_TEST, futur.valideDu!).delaiJoursOuvres).toBe(3);
+    } finally {
+      await nettoyage();
+    }
+  }, 30000);
+
+  it('calendrier de travail : jours fériés actifs consommés par le moteur (week-end + férié exclus)', async () => {
+    // Semer un jour férié de test (désactivé après le test — historique conservé)
+    const dateFerie = new Date('2027-01-04T00:00:00Z'); // lundi futur, hors données réelles
+    await db.jourFerie.upsert({
+      where: { date: dateFerie },
+      create: { date: dateFerie, libelle: 'Férié test recette KPI', actif: true, creeParId: ADMIN },
+      update: { libelle: 'Férié test recette KPI', actif: true },
+    });
+    const calendrier = await chargerCalendrier();
+    expect(calendrier.joursTravailles).toEqual([1, 2, 3, 4, 5]);
+    expect(calendrier.minutesParJourOuvre).toBe(480);
+    expect(calendrier.joursFeries.has('2027-01-04')).toBe(true);
+    // Semaine du 4 janvier 2027 : lundi 2027-01-04 FÉRIÉ → lundi 11:00 →
+    // mardi 11:00 locale = lundi 0 + mardi [00:00→11:00] 11/24×480 = 220 min ouvrées
+    const moteur = new MoteurJoursOuvres(calendrier);
+    const minutes = moteur.minutesOuvreesEntre(
+      new Date('2027-01-04T08:00:00Z'), new Date('2027-01-05T08:00:00Z'),
+    );
+    expect(minutes).toBeCloseTo(220, 0); // lundi férié exclu
+    // Désactivation (historique conservé) puis vérification du recalcul
+    await db.jourFerie.update({ where: { date: dateFerie }, data: { actif: false } });
+    const calendrierSans = await chargerCalendrier();
+    expect(calendrierSans.joursFeries.has('2027-01-04')).toBe(false);
   }, 30000);
 
   it('contrôle médical : étape ouverte puis fermée, visible dans les KPI du service', async () => {
@@ -336,6 +456,11 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
     expect(matchPermission('/api/kpi/objectifs', 'POST', 'ADMINISTRATEUR').allowed).toBe(true);
     expect(matchPermission('/api/kpi/objectifs', 'POST', 'COMPTABILITE').allowed).toBe(false);
     expect(matchPermission('/api/kpi/objectifs', 'POST', 'DIRECTION_GENERALE').allowed).toBe(false);
+    // Calendrier de travail (jours ouvrés) : paramétrage réservé à l'ADMINISTRATEUR
+    expect(matchPermission('/api/kpi/calendrier', 'GET', 'ADMINISTRATEUR').allowed).toBe(true);
+    expect(matchPermission('/api/kpi/calendrier', 'PUT', 'ADMINISTRATEUR').allowed).toBe(true);
+    expect(matchPermission('/api/kpi/calendrier', 'POST', 'DIRECTION_GENERALE').allowed).toBe(false);
+    expect(matchPermission('/api/kpi/calendrier', 'DELETE', 'ACCUEIL').allowed).toBe(false);
     // Contrôle médical : SANTE autorisé, ACCUEIL refusé
     expect(matchPermission('/api/controle-medical/kpi-int-dossier1', 'POST', 'SANTE').allowed).toBe(true);
     expect(matchPermission('/api/controle-medical/kpi-int-dossier1', 'POST', 'ACCUEIL').allowed).toBe(false);

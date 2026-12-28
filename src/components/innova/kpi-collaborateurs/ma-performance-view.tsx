@@ -335,14 +335,14 @@ interface MaPerfBundle {
     traites: number;
     enCours: number;
     enRetard: number;
-    delaiMoyenPriseEnChargeJours: number | null;
-    tempsMoyenTraitementJours: number | null;
-    delaiMedianTraitementJours: number | null;
+    delaiMoyenPriseEnChargeJoursOuvres: number | null;
+    tempsMoyenTraitementJoursOuvres: number | null;
+    delaiMedianTraitementJoursOuvres: number | null;
     tauxRespectDelais: number | null;
     tauxRetourCorrection: number | null;
     evolutionMensuelle: { mois: string; traites: number; tauxRespect: number | null }[];
   } | null;
-  attention: { dossierId: string; numeroDossier: string; service: string; pourcentageObjectif: number; joursEcoules: number; enRetard: boolean }[];
+  attention: { dossierId: string; numeroDossier: string; service: string; pourcentageObjectif: number; joursOuvresEcoules: number; enRetard: boolean }[];
 }
 
 const monthLabels: Record<string, string> = {
@@ -351,7 +351,7 @@ const monthLabels: Record<string, string> = {
 };
 const labelMois = (v: string) => monthLabels[v.split('-')[1]] ?? v;
 const fmtJours = (v: number | null) =>
-  v === null ? '—' : `${v.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ${v > 1 ? 'jours' : 'jour'}`;
+  v === null ? '—' : `${v.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ${v > 1 ? 'jours ouvrés' : 'jour ouvré'}`;
 const fmtPct = (v: number | null) => (v === null ? '—' : `${v.toFixed(1)} %`);
 
 function AnalysePerformance({ qsPeriode }: { qsPeriode: string }) {
@@ -404,11 +404,11 @@ function AnalysePerformance({ qsPeriode }: { qsPeriode: string }) {
     { label: 'Dossiers traités', val: pk.traites.toLocaleString('fr-FR'), icon: CheckCircle2, color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-50 dark:bg-emerald-950/40' },
     { label: 'En cours', val: pk.enCours.toLocaleString('fr-FR'), icon: Timer, color: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-50 dark:bg-amber-950/40' },
     { label: 'En retard', val: pk.enRetard.toLocaleString('fr-FR'), icon: AlertTriangle, color: 'text-red-600 dark:text-red-400', bg: 'bg-red-50 dark:bg-red-950/40' },
-    { label: 'Délai moyen', val: fmtJours(pk.tempsMoyenTraitementJours), icon: Clock, color: 'text-sky-600 dark:text-sky-400', bg: 'bg-sky-50 dark:bg-sky-950/40' },
-    { label: 'Délai médian', val: fmtJours(pk.delaiMedianTraitementJours), icon: Clock, color: 'text-sky-600 dark:text-sky-400', bg: 'bg-sky-50 dark:bg-sky-950/40' },
+    { label: 'Délai moyen (j ouvrés)', val: fmtJours(pk.tempsMoyenTraitementJoursOuvres), icon: Clock, color: 'text-sky-600 dark:text-sky-400', bg: 'bg-sky-50 dark:bg-sky-950/40' },
+    { label: 'Délai médian (j ouvrés)', val: fmtJours(pk.delaiMedianTraitementJoursOuvres), icon: Clock, color: 'text-sky-600 dark:text-sky-400', bg: 'bg-sky-50 dark:bg-sky-950/40' },
     { label: 'Respect des délais', val: fmtPct(pk.tauxRespectDelais), icon: Percent, color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-50 dark:bg-emerald-950/40' },
     { label: 'Retours pour correction', val: fmtPct(pk.tauxRetourCorrection), icon: Percent, color: 'text-red-600 dark:text-red-400', bg: 'bg-red-50 dark:bg-red-950/40' },
-    { label: 'Prise en charge moyenne', val: fmtJours(pk.delaiMoyenPriseEnChargeJours), icon: Timer, color: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-50 dark:bg-amber-950/40' },
+    { label: 'Prise en charge moyenne (j ouvrés)', val: fmtJours(pk.delaiMoyenPriseEnChargeJoursOuvres), icon: Timer, color: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-50 dark:bg-amber-950/40' },
   ] : [];
 
   return (
@@ -464,7 +464,7 @@ function AnalysePerformance({ qsPeriode }: { qsPeriode: string }) {
             <div key={a.dossierId} className="flex items-center justify-between text-sm border-b pb-1">
               <span className="font-medium">{a.numeroDossier}</span>
               <span className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground">prise en charge il y a {fmtJours(a.joursEcoules)}</span>
+                <span className="text-xs text-muted-foreground">prise en charge il y a {fmtJours(a.joursOuvresEcoules)}</span>
                 <Badge variant="outline" className={a.enRetard
                   ? 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800'
                   : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'}>

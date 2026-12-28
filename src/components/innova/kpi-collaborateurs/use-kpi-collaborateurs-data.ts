@@ -20,10 +20,10 @@ export interface KpiCollaborateurUI {
   traites: number;
   enCours: number;
   enRetard: number;
-  // Durées en JOURS fractionnaires (2 décimales) — unité homogène du module.
-  delaiMoyenPriseEnChargeJours: number | null;
-  tempsMoyenTraitementJours: number | null;
-  delaiMedianTraitementJours: number | null;
+  // Durées en JOURS OUVRES (2 décimales) — unité homogène du module.
+  delaiMoyenPriseEnChargeJoursOuvres: number | null;
+  tempsMoyenTraitementJoursOuvres: number | null;
+  delaiMedianTraitementJoursOuvres: number | null;
   tauxRespectDelais: number | null;
   tauxRetourCorrection: number | null;
   evolutionMensuelle: { mois: string; traites: number; tauxRespect: number | null }[];
@@ -40,10 +40,14 @@ export interface KpiPerfBundle {
     totalAffectes: number;
     enCours: number;
     enRetard: number;
-    // Durées en JOURS fractionnaires (2 décimales) — unité homogène du module.
-    delaiMoyenTraitementJours: number | null;
-    delaiMedianTraitementJours: number | null;
-    delaiMoyenResponsabiliteJours: number | null;
+    // §7 — dossiers distincts dans les délais / hors délais (le « hors délais »
+    // gagne pour un dossier avec au moins un dépassement dans la période).
+    traitesDansLesDelais?: number;
+    traitesHorsDelais?: number;
+    // Durées en JOURS OUVRES (2 décimales) — unité homogène du module.
+    delaiMoyenTraitementJoursOuvres: number | null;
+    delaiMedianTraitementJoursOuvres: number | null;
+    delaiMoyenResponsabiliteJoursOuvres: number | null;
     tauxRespectDelais: number | null;
     tauxRetourCorrection: number | null;
     parService: KpiServiceUI[];
@@ -52,18 +56,23 @@ export interface KpiPerfBundle {
     evolutionAnnuelle: { annee: string; traites: number; tauxRespect: number | null }[];
   };
   alertes: {
-    dossiersProches: { dossierId: string; numeroDossier: string; service: string; pourcentageObjectif: number; joursEcoules: number }[];
-    dossiersDepasses: { dossierId: string; numeroDossier: string; service: string; pourcentageObjectif: number; joursEcoules: number }[];
+    dossiersProches: { dossierId: string; numeroDossier: string; service: string; pourcentageObjectif: number; joursOuvresEcoules: number }[];
+    dossiersDepasses: { dossierId: string; numeroDossier: string; service: string; pourcentageObjectif: number; joursOuvresEcoules: number }[];
     accumulations: { service: string; nbOuverts: number; seuil: number }[];
     degradations: { service: string; tauxActuel: number; tauxPrecedent: number; seuil: number }[];
     hausseRetours: { service: string; taux: number; seuil: number }[];
   };
-  objectifs: { service: string; typeDossier: string | null; delaiMinutes: number }[];
+  objectifs: { service: string; typeDossier: string | null; delaiMinutes: number | null; delaiJoursOuvres: number | null }[];
 }
 
 export interface ObjectifsBundle {
-  enVigueur: { id: string; service: string; typeDossier: string | null; delaiMinutes: number; valideDu: string; motif: string | null }[];
-  historique: { id: string; service: string; typeDossier: string | null; delaiMinutes: number; valideDu: string; valideAu: string; motif: string | null }[];
+  enVigueur: { id: string; service: string; typeDossier: string | null; delaiMinutes: number | null; delaiJoursOuvres: number | null; valideDu: string; motif: string | null; creePar?: { nom: string } | null }[];
+  historique: { id: string; service: string; typeDossier: string | null; delaiMinutes: number | null; delaiJoursOuvres: number | null; valideDu: string; valideAu: string; motif: string | null; creePar?: { nom: string } | null }[];
+}
+
+export interface CalendrierKpiUI {
+  config: { id: string; joursTravailles: string; minutesParJourOuvre: number };
+  joursFeries: { id: string; date: string; libelle: string; actif: boolean }[];
 }
 
 export const SERVICES_KPI_UI = ['ACCUEIL', 'TECHNIQUE', 'CONTROLE_MEDICAL', 'COMPTABILITE'] as const;
