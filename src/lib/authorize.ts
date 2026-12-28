@@ -98,18 +98,29 @@ export async function authorizeRequest(
   //    à l'écriture) et extension uniquement là où le Edge laisse passer le
   //    rôle (ex. DG sur /api/utilisateurs). Hors matrice : portails externes
   //    (isolation par liaison serveur), espaces personnels, infrastructure.
-  const acces = await verifierPermissionUtilisateur(
-    pathname,
-    request.method,
-    userRole,
-    String(token.id ?? ''),
-  );
-  if (!acces.ok) {
+  //    Fail-closed : si la matrice est illisible (base indisponible), aucune
+  //    opération n'est servie — 503 explicite, jamais d'ouverture par défaut.
+  try {
+    const acces = await verifierPermissionUtilisateur(
+      pathname,
+      request.method,
+      userRole,
+      String(token.id ?? ''),
+    );
+    if (!acces.ok) {
+      return {
+        authorized: false,
+        token,
+        error: acces.erreur ?? 'Accès refusé par la matrice des accès.',
+        status: 403,
+      };
+    }
+  } catch {
     return {
       authorized: false,
       token,
-      error: acces.erreur ?? 'Accès refusé par la matrice des accès.',
-      status: 403,
+      error: 'Vérification des accès momentanément indisponible. Réessayez.',
+      status: 503,
     };
   }
 

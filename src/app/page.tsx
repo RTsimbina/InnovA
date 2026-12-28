@@ -15,8 +15,10 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth-context';
 import { PeriodeProvider, usePeriode } from '@/lib/periode-context';
 import { NiveauxProvider, useNiveauVue } from '@/lib/permissions-context';
-import { niveauAuMoins, type NiveauPermission } from '@/lib/modules-permissionnables';
+import { niveauAuMoins } from '@/lib/modules-permissionnables';
 import { resoudreVue, PARAM_VUE } from '@/lib/navigation';
+import { signOut } from 'next-auth/react';
+import { useNiveauxEffectifs } from '@/lib/use-niveaux-effectifs';
 import PeriodFilter from '@/components/innova/period-filter';
 import UserMenu from '@/components/innova/user-menu';
 import UtilisateursView from '@/components/innova/utilisateurs-view';
@@ -98,10 +100,20 @@ function ContenuSante() {
   const [formOpen, setFormOpen] = useState(false);
   const [formKey, setFormKey] = useState(0);
   // Niveaux d'accès EFFECTIFS (défauts du rôle + surcharges de la matrice
-  // « Accès & Permissions ») — chargés après la session ; menus et garde de
-  // vue s'appuient dessus. Échec de chargement = matrice vide : les menus
+  // « Accès & Permissions ») — chargés après la session puis REVALIDÉS en
+  // continu (src/lib/use-niveaux-effectifs.ts) : à chaque changement de vue,
+  // au retour de visibilité de l'onglet et toutes les 60 s. Chaque utilisateur
+  // suit ainsi le niveau accordé par l'administrateur sans recharger la page ;
+  // sur 401 (session invalidée : rôle modifié, compte désactivé), la coque
+  // force la reconnexion — le nouveau rôle est porté par un nouveau jeton.
+  // Échec transitoire : niveaux précédents conservés (aucun flash) ; sans
+  // aucun niveau jamais chargé, dégradation contrôlée en {} : les menus
   // suivent le rôle seul (la sécurité reste appliquée côté serveur).
-  const [niveaux, setNiveaux] = useState<Record<string, NiveauPermission> | null>(null);
+  const { niveaux } = useNiveauxEffectifs({
+    authentifie: isAuthenticated,
+    vue: searchParams.get(PARAM_VUE),
+    onSessionPerimee: () => signOut({ callbackUrl: '/login?motif=acces-modifies' }),
+  });
 
   // Rediriger les utilisateurs portail vers leur page dédiée
   useEffect(() => {
@@ -112,20 +124,11 @@ function ContenuSante() {
     }
   }, [role, router]);
 
-  // Niveaux effectifs — une seule requête par session de page ; les modules
-  // « Aucun accès » (matrice) disparaissent du menu et de la garde d'URL.
-  useEffect(() => {
-    if (!isAuthenticated) { setNiveaux(null); return; }
-    let vivant = true;
-    fetch('/api/permissions/mes-permissions')
-      .then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then(d => { if (vivant) setNiveaux(d.niveaux ?? {}); })
-      .catch(() => { if (vivant) setNiveaux({}); });
-    return () => { vivant = false; };
-  }, [isAuthenticated]);
-
   // Filtrer la navigation selon le rôle, puis selon la matrice d'accès
   // (module « Aucun accès » = masqué — la garde serveur reste en dernier recours).
+  // Les niveaux sont revalidés par useNiveauxEffectifs : un module retiré
+  // disparaît du menu ET de la garde d'URL (clesAutorisees) dès la prochaine
+  // navigation, au retour de visibilité de l'onglet ou au plus tard 60 s.
   const navItems = useMemo(() => {
     if (!role) return [];
     return allNavItems.filter(item =>
