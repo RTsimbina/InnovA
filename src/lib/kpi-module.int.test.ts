@@ -30,6 +30,7 @@ import {
   chargerEtapesPeriode, chargerObjectifs, chargerSeuils, chargerCalendrier,
   calculerPerformance, calculerAlertes, objectifPour,
 } from '@/lib/kpi-performance';
+import type { ObjectifLigne } from '@/lib/kpi-performance';
 import { genererExcelKpi } from '@/lib/kpi-export';
 import { calculerDetailCollaborateur, type EtapeDetail } from '@/lib/kpi-detail';
 import { MoteurJoursOuvres } from './jours-ouvres';
@@ -181,7 +182,13 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
     const periode = { debut: new Date(Date.now() - 24 * 3600 * 1000), fin: new Date(Date.now() + 24 * 3600 * 1000) };
     // Les étapes de COL1 uniquement (identité compte — même chargeur que la route)
     const etapes = await chargerEtapesPeriode(periode, { societeId: SOC, userId: COL1 });
-    const objectifs = await chargerObjectifs();
+    // Objectifs INJECTÉS (indépendants de l'état de la base de recette partagée) :
+    // ère HISTORIQUE ACCUEIL 30 min → la fiche doit afficher la cible en minutes
+    // sans conversion (limite signalée), et ère actuelle COMPTABILITE 1 j ouvré.
+    const objectifs: ObjectifLigne[] = [
+      { service: 'ACCUEIL', typeDossier: null, delaiMinutes: 30, delaiJoursOuvres: null },
+      { service: 'COMPTABILITE', typeDossier: null, delaiMinutes: null, delaiJoursOuvres: 1 },
+    ];
     const [societes, retoursBruts] = await Promise.all([
       db.societe.findMany({ where: { id: { in: [...new Set(etapes.map((e) => e.dossier.societeId))] } }, select: { id: true, nom: true } }),
       db.etapeTraitement.findMany({
@@ -214,8 +221,10 @@ describe.skipIf(!URL_RECETTE)('Module KPI — intégration PostgreSQL réelle', 
   }, 30000);
 
   it('alertes : dossier dépassant son délai cible détecté', async () => {
-    // D2 : ouvrir une étape ACCUEIL vieillie artificiellement (cible 30 min)
-    const vieux = new Date(Date.now() - 120 * 60 * 1000);
+    // D2 : ouvrir une étape ACCUEIL vieillie artificiellement (8 jours calendaires)
+    // — au-delà de TOUTE cible possible (ère historique 30 min comme ère actuelle
+    // 2 jours ouvrés), quel que soit l'objectif en vigueur sur la base partagée.
+    const vieux = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
     await db.etapeTraitement.create({
       data: {
         dossierId: D2, service: 'ACCUEIL', userId: COL1,
