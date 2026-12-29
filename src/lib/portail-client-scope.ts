@@ -16,6 +16,7 @@
  * fiche imprévisible ; toute ambiguïté est tracée côté serveur.
  */
 
+import { db } from './db';
 import { resoudreLiaisonAssureAvecControle } from './liaison-assure';
 import { resoudreLiaisonContactEntrepriseAvecControle } from './liaison-externe';
 
