@@ -9,23 +9,33 @@
  *   - si la liaison (e-mail assuré / contact d'entreprise) a été créée ou
  *     corrigée APRÈS la connexion, on re-résout DEPUIS LA BASE à partir de
  *     l'e-mail authentifié du token (jamais d'entrée client).
+ *
+ * R2 — la re-résolution passe par les résolutions CONTRÔLÉES
+ * (liaison-assure.ts / liaison-externe.ts) : ambiguïté (e-mail partagé par
+ * plusieurs fiches) → null, le portail refuse (403) au lieu de servir une
+ * fiche imprévisible ; toute ambiguïté est tracée côté serveur.
  */
 
-import { db } from './db';
-import { resoudreLiaisonContactEntreprise } from './liaison-externe';
+import { resoudreLiaisonAssureAvecControle } from './liaison-assure';
+import { resoudreLiaisonContactEntrepriseAvecControle } from './liaison-externe';
 
 export async function resoudreAssureParEmail(email: string) {
-  return db.assure.findFirst({
-    where: { email: { equals: email, mode: 'insensitive' } },
-    select: { id: true, societeId: true },
-  });
+  // Garde d'ambiguïté : AMBIGU → null (fail-closed) — jamais de service
+  // d'une fiche imprévisible lors de la re-résolution de secours.
+  const controlee = await resoudreLiaisonAssureAvecControle(email);
+  if (controlee.statut === 'OK') {
+    return { id: controlee.assureId, societeId: controlee.societeId };
+  }
+  return null;
 }
 
 export async function resoudreSocieteIdParEmailContact(email: string): Promise<string | null> {
   // Contact déclaré, e-mail du contact principal (« Modifier la société »)
-  // ou e-mail général de la société — cf. src/lib/liaison-externe.ts.
-  const liaison = await resoudreLiaisonContactEntreprise(email);
-  return liaison?.societeId ?? null;
+  // ou e-mail général de la société — résolution CONTRÔLÉE (R2) : ambiguïté
+  // → null (le portail refusera au lieu de servir une société imprévisible).
+  const controlee = await resoudreLiaisonContactEntrepriseAvecControle(email);
+  if (controlee.statut === 'OK') return controlee.societeId;
+  return null;
 }
 
 export async function chargerAssure(id: string) {
@@ -36,4 +46,3 @@ export async function chargerAssure(id: string) {
     },
   });
 }
-
