@@ -5,12 +5,18 @@
  * assuré / contact d'entreprise produisait un compte cassé découvrable
  * seulement au login. Désormais : 422 explicite à la création/modification
  * + GET enrichi avec l'état de liaison (visibilité admin).
+ *
+ * R2 — liaisons CONTRÔLÉES : la validation passe par les modules contrôlés
+ * (liaison-assure.ts / liaison-externe.ts / liaison-prestataire.ts — requêtes
+ * findMany + choix déterministe) et une garde d'ambiguïté 409 refuse la
+ * création/modification tant qu'un e-mail est partagé par plusieurs fiches
+ * du même rôle (miroir de la garde prestataire).
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { NextRequest } from 'next/server';
 
-// ─── Mocks de modules (hoistés) ──────────────────────────────────────────────
+// ─── Mocks de modules (hoistés) ──────────────────────────────────────────────────
 
 const dbMocks = vi.hoisted(() => {
   const delegues = {
@@ -20,15 +26,11 @@ const dbMocks = vi.hoisted(() => {
     utilisateurCreate: vi.fn(),
     utilisateurUpdate: vi.fn(),
     utilisateurDelete: vi.fn().mockResolvedValue({}),
-    assureFindFirst: vi.fn(),
     assureFindMany: vi.fn(),
-    contactFindFirst: vi.fn(),
     contactFindMany: vi.fn(),
     contactCreate: vi.fn(),
     societeFindUnique: vi.fn(),
-    societeFindFirst: vi.fn(),
     societeFindMany: vi.fn(),
-    prestataireFindFirst: vi.fn(),
     prestataireFindMany: vi.fn(),
   };
   // Client db mocké : $transaction exécute le callback avec le même objet
@@ -44,21 +46,17 @@ const dbMocks = vi.hoisted(() => {
       delete: delegues.utilisateurDelete,
     },
     assure: {
-      findFirst: delegues.assureFindFirst,
       findMany: delegues.assureFindMany,
     },
     entrepriseContact: {
-      findFirst: delegues.contactFindFirst,
       findMany: delegues.contactFindMany,
       create: delegues.contactCreate,
     },
     societe: {
       findUnique: delegues.societeFindUnique,
-      findFirst: delegues.societeFindFirst,
       findMany: delegues.societeFindMany,
     },
     prestataire: {
-      findFirst: delegues.prestataireFindFirst,
       findMany: delegues.prestataireFindMany,
     },
   };
@@ -139,15 +137,16 @@ beforeEach(() => {
   dbMocks.utilisateurFindUnique.mockResolvedValue(null); // e-mail disponible
   dbMocks.utilisateurCreate.mockResolvedValue(UTILISATEUR_CREE);
   dbMocks.societeFindUnique.mockResolvedValue({ id: 's1' }); // société existante
-  dbMocks.societeFindFirst.mockResolvedValue(null); // aucune liaison par e-mail société
-  dbMocks.societeFindMany.mockResolvedValue([]); // enrichissement GET
+  dbMocks.societeFindMany.mockResolvedValue([]); // aucune liaison par e-mail société (R2 : findMany)
+  dbMocks.assureFindMany.mockResolvedValue([]); // liaison contrôlée : aucune fiche par défaut
+  dbMocks.contactFindMany.mockResolvedValue([]); // liaison contrôlée : aucun contact par défaut
   dbMocks.prestataireFindMany.mockResolvedValue([]); // enrichissement GET (comptes PRESTATAIRE)
   dbMocks.contactCreate.mockResolvedValue({ id: 'c1' });
 });
 
 describe('POST /api/utilisateurs — liaison des rôles externes', () => {
   it('422 si aucun assuré ne porte l\'e-mail d\'un compte PORTAIL_CLIENT (avant : compte cassé)', async () => {
-    dbMocks.assureFindFirst.mockResolvedValue(null);
+    dbMocks.assureFindMany.mockResolvedValue([]); // aucune fiche Assuré (R2 : findMany)
 
     const res = await POST(requetePost(PAYLOAD_PORTAIL));
 
@@ -159,7 +158,9 @@ describe('POST /api/utilisateurs — liaison des rôles externes', () => {
   });
 
   it('201 quand un assuré existe avec cet e-mail', async () => {
-    dbMocks.assureFindFirst.mockResolvedValue({ id: 'assure-1' });
+    dbMocks.assureFindMany.mockResolvedValue([
+      { id: 'assure-1', societeId: 's1', createdAt: new Date() },
+    ]);
 
     const res = await POST(requetePost(PAYLOAD_PORTAIL));
 
@@ -172,7 +173,7 @@ describe('POST /api/utilisateurs — liaison des rôles externes', () => {
   });
 
   it('422 pour un CONTACT_ENTREPRISE sans contact d\'entreprise lié', async () => {
-    dbMocks.contactFindFirst.mockResolvedValue(null);
+    dbMocks.contactFindMany.mockResolvedValue([]);
 
     const res = await POST(requetePost({ ...PAYLOAD_PORTAIL, email: 'contact@entreprise.mg', role: 'CONTACT_ENTREPRISE' }));
 
@@ -183,7 +184,7 @@ describe('POST /api/utilisateurs — liaison des rôles externes', () => {
   });
 
   it('201 en une étape : CONTACT_ENTREPRISE sans contact + societeId → contact créé puis compte créé', async () => {
-    dbMocks.contactFindFirst.mockResolvedValue(null);
+    dbMocks.contactFindMany.mockResolvedValue([]);
 
     const res = await POST(requetePost({
       ...PAYLOAD_PORTAIL,
@@ -204,7 +205,7 @@ describe('POST /api/utilisateurs — liaison des rôles externes', () => {
   });
 
   it('422 en une étape si la société fournie est introuvable (aucun compte créé)', async () => {
-    dbMocks.contactFindFirst.mockResolvedValue(null);
+    dbMocks.contactFindMany.mockResolvedValue([]);
     dbMocks.societeFindUnique.mockResolvedValue(null);
 
     const res = await POST(requetePost({
@@ -223,7 +224,9 @@ describe('POST /api/utilisateurs — liaison des rôles externes', () => {
 
   it('societeId ignoré quand le contact existe déjà (comportement inchangé)', async () => {
     // Le select réel renvoie societeId (cf. liaison-externe.ts)
-    dbMocks.contactFindFirst.mockResolvedValue({ id: 'c-existant', societeId: 's1' });
+    dbMocks.contactFindMany.mockResolvedValue([
+      { societeId: 's1', createdAt: new Date() },
+    ]);
 
     const res = await POST(requetePost({
       ...PAYLOAD_PORTAIL,
@@ -238,8 +241,10 @@ describe('POST /api/utilisateurs — liaison des rôles externes', () => {
   });
 
   it('201 sans fiche contact quand l\'e-mail est celui du contact principal de la société (Modifier la société)', async () => {
-    dbMocks.contactFindFirst.mockResolvedValue(null);
-    dbMocks.societeFindFirst.mockResolvedValueOnce({ id: 's1' }); // emailContactPrincipal correspond
+    dbMocks.contactFindMany.mockResolvedValue([]);
+    dbMocks.societeFindMany
+      .mockResolvedValueOnce([{ id: 's1', createdAt: new Date() }]) // emailContactPrincipal (source 2)
+      .mockResolvedValueOnce([]);                                   // email général (source 3)
 
     const res = await POST(requetePost({
       ...PAYLOAD_PORTAIL,
@@ -258,8 +263,8 @@ describe('POST /api/utilisateurs — liaison des rôles externes', () => {
     const res = await POST(requetePost({ ...PAYLOAD_PORTAIL, role: 'ACCUEIL' }));
 
     expect(res.status).toBe(201);
-    expect(dbMocks.assureFindFirst).not.toHaveBeenCalled();
-    expect(dbMocks.contactFindFirst).not.toHaveBeenCalled();
+    expect(dbMocks.assureFindMany).not.toHaveBeenCalled();
+    expect(dbMocks.contactFindMany).not.toHaveBeenCalled();
   });
 });
 
@@ -307,6 +312,54 @@ describe('PRESTATAIRE — garde d ambiguïté de la liaison (miroir SPEC-6)', ()
   });
 });
 
+describe('PORTAIL_CLIENT / CONTACT_ENTREPRISE — garde d ambiguïté de la liaison (R2)', () => {
+  it('POST 409 si l\'e-mail est partagé par plusieurs fiches assuré', async () => {
+    dbMocks.assureFindMany.mockResolvedValue([
+      { id: 'a1', societeId: 's1', createdAt: new Date('2020-01-01') },
+      { id: 'a2', societeId: null, createdAt: new Date('2021-01-01') },
+    ]);
+    const res = await POST(requetePost(PAYLOAD_PORTAIL));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.erreur).toMatch(/ambigu/i);
+    expect(dbMocks.utilisateurCreate).not.toHaveBeenCalled();
+  });
+
+  it('PUT 409 si le nouvel e-mail d\'un compte PORTAIL_CLIENT devient ambigu', async () => {
+    dbMocks.utilisateurFindUnique.mockImplementation(
+      async (args: { where: { id?: string; email?: string } }) => {
+        if (args.where.id) {
+          return { id: 'u-client', email: 'ancien@exemple.com', nom: 'Client', role: 'PORTAIL_CLIENT', actif: true };
+        }
+        return null; // unicité e-mail côté comptes : OK
+      }
+    );
+    dbMocks.assureFindMany.mockResolvedValue([
+      { id: 'a1', societeId: 's1', createdAt: new Date('2020-01-01') },
+      { id: 'a2', societeId: null, createdAt: new Date('2021-01-01') },
+    ]);
+    dbMocks.utilisateurUpdate.mockResolvedValue({
+      id: 'u-client', email: 'groupe@exemple.com', nom: 'Client', role: 'PORTAIL_CLIENT', actif: true,
+      avatar: null, createdAt: new Date(), updatedAt: new Date(),
+    });
+    const res = await PUT(requetePut({ id: 'u-client', email: 'groupe@exemple.com' }));
+    expect(res.status).toBe(409);
+    expect(dbMocks.utilisateurUpdate).not.toHaveBeenCalled();
+  });
+
+  it('POST 409 si l\'e-mail est partagé par plusieurs contacts d\'entreprise', async () => {
+    dbMocks.contactFindMany.mockResolvedValue([
+      { societeId: 's1', createdAt: new Date('2020-01-01') },
+      { societeId: 's2', createdAt: new Date('2021-01-01') },
+    ]);
+    const res = await POST(requetePost({ ...PAYLOAD_PORTAIL, email: 'rep@groupe.mg', role: 'CONTACT_ENTREPRISE' }));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.erreur).toMatch(/ambigu/i);
+    expect(dbMocks.utilisateurCreate).not.toHaveBeenCalled();
+  });
+});
+
 describe('PUT /api/utilisateurs — liaison des rôles externes', () => {
   const EXISTANT_INTERNE = { id: 'u1', email: 'agent@exemple.com', nom: 'Agent', role: 'ACCUEIL', actif: true };
   const EXISTANT_PORTAIL = { id: 'u2', email: 'client@exemple.com', nom: 'Client', role: 'PORTAIL_CLIENT', actif: true };
@@ -315,7 +368,7 @@ describe('PUT /api/utilisateurs — liaison des rôles externes', () => {
     dbMocks.utilisateurFindUnique
       .mockResolvedValueOnce(EXISTANT_PORTAIL)   // compte existant
       .mockResolvedValueOnce(null);              // unicité du nouvel e-mail
-    dbMocks.assureFindFirst.mockResolvedValue(null);
+    dbMocks.assureFindMany.mockResolvedValue([]);
 
     const res = await PUT(requetePut({ id: 'u2', email: 'nouveau@exemple.com' }));
 
@@ -327,7 +380,7 @@ describe('PUT /api/utilisateurs — liaison des rôles externes', () => {
 
   it('422 si le rôle bascule vers PORTAIL_CLIENT sans assuré sur l\'e-mail existant', async () => {
     dbMocks.utilisateurFindUnique.mockResolvedValue(EXISTANT_INTERNE);
-    dbMocks.assureFindFirst.mockResolvedValue(null);
+    dbMocks.assureFindMany.mockResolvedValue([]);
 
     const res = await PUT(requetePut({ id: 'u1', role: 'PORTAIL_CLIENT' }));
 
@@ -337,7 +390,7 @@ describe('PUT /api/utilisateurs — liaison des rôles externes', () => {
 
   it('bascule vers CONTACT_ENTREPRISE + societeId → contact créé en une étape, compte mis à jour', async () => {
     dbMocks.utilisateurFindUnique.mockResolvedValue(EXISTANT_INTERNE);
-    dbMocks.contactFindFirst.mockResolvedValue(null); // aucun contact avec cet e-mail
+    dbMocks.contactFindMany.mockResolvedValue([]); // aucun contact avec cet e-mail
     dbMocks.utilisateurUpdate.mockResolvedValue({ ...EXISTANT_INTERNE, role: 'CONTACT_ENTREPRISE' });
 
     const res = await PUT(requetePut({ id: 'u1', role: 'CONTACT_ENTREPRISE', societeId: 's1' }));
@@ -360,7 +413,7 @@ describe('PUT /api/utilisateurs — liaison des rôles externes', () => {
     const res = await PUT(requetePut({ id: 'u2', nom: 'Nouveau Nom' }));
 
     expect(res.status).toBe(200);
-    expect(dbMocks.assureFindFirst).not.toHaveBeenCalled();
+    expect(dbMocks.assureFindMany).not.toHaveBeenCalled();
   });
 });
 
@@ -444,7 +497,9 @@ describe('Pilier Audit — /api/utilisateurs', () => {
   });
 
   it('POST → audit CREATION avec auteur réel, sans mot de passe', async () => {
-    dbMocks.assureFindFirst.mockResolvedValue({ id: 'assure-1' });
+    dbMocks.assureFindMany.mockResolvedValue([
+      { id: 'assure-1', societeId: 's1', createdAt: new Date() },
+    ]);
 
     await POST(requetePost(PAYLOAD_PORTAIL));
 
