@@ -13,6 +13,11 @@
  * (statut AMBIGU — le login et la création de compte refusent). La fonction
  * historique délègue à la version contrôlée : comportement préservé (la
  * première source non vide gagne, la fiche la plus ancienne est renvoyée).
+ *
+ * ⚠️ Note de mocking : les sources 2 et 3 partagent le MÊME mock
+ * (db.societe.findMany) — la distinction se fait par l'ORDRE des appels.
+ * Entre deux phases du même test, mockReset() est obligatoire : il vide les
+ * files mockResolvedValueOnce qui contamineNt sinon la phase suivante.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -110,6 +115,7 @@ describe('resoudreLiaisonContactEntreprise (historique — délégation à la ve
 
 describe('resoudreLiaisonContactEntrepriseAvecControle — garde d\'ambiguïté (R2)', () => {
   it('une seule fiche éligible par source → OK (CONTACT puis SOCIETE_PRINCIPAL puis SOCIETE_EMAIL)', async () => {
+    // Phase 1 : source CONTACT (contact déclaré)
     dbMocks.contactFindMany.mockResolvedValue([
       { societeId: 'soc-1', createdAt: new Date('2020-01-01') },
     ]);
@@ -119,19 +125,28 @@ describe('resoudreLiaisonContactEntrepriseAvecControle — garde d\'ambiguïté 
       source: 'CONTACT',
     });
 
+    // Phase 2 : source 1 vide, source 2 (contact principal) gagne.
+    // mockReset() vide les files Once de la phase précédente — sinon le
+    // résidu [] contamine la configuration ci-dessous.
+    dbMocks.contactFindMany.mockReset();
     dbMocks.contactFindMany.mockResolvedValue([]);
-    dbMocks.societeFindMany
-      .mockResolvedValueOnce([{ id: 'soc-2', createdAt: new Date() }])
-      .mockResolvedValueOnce([]);
+    dbMocks.societeFindMany.mockReset();
+    dbMocks.societeFindMany.mockResolvedValue([]);
+    dbMocks.societeFindMany.mockResolvedValueOnce([
+      { id: 'soc-2', createdAt: new Date() },
+    ]);
     expect(await resoudreLiaisonContactEntrepriseAvecControle('principal@societe.mg')).toEqual({
       statut: 'OK',
       societeId: 'soc-2',
       source: 'SOCIETE_PRINCIPAL',
     });
 
+    // Phase 3 : sources 1 et 2 vides, source 3 (e-mail général) gagne.
+    dbMocks.societeFindMany.mockReset();
+    dbMocks.societeFindMany.mockResolvedValue([]);
     dbMocks.societeFindMany
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ id: 'soc-3', createdAt: new Date() }]);
+      .mockResolvedValueOnce([])                                         // source 2 : vide
+      .mockResolvedValueOnce([{ id: 'soc-3', createdAt: new Date() }]);  // source 3 : gagne
     expect(await resoudreLiaisonContactEntrepriseAvecControle('contact@societe.mg')).toEqual({
       statut: 'OK',
       societeId: 'soc-3',
@@ -223,10 +238,14 @@ describe('liaisonContactEntrepriseExiste', () => {
     ]);
     expect(await liaisonContactEntrepriseExiste('rep@societe.mg')).toBe(true);
 
+    // Phase 2 : contact principal (files consommées proprement)
+    dbMocks.contactFindMany.mockReset();
     dbMocks.contactFindMany.mockResolvedValue([]);
-    dbMocks.societeFindMany
-      .mockResolvedValueOnce([{ id: 'soc-2', createdAt: new Date() }])
-      .mockResolvedValueOnce([]);
+    dbMocks.societeFindMany.mockReset();
+    dbMocks.societeFindMany.mockResolvedValue([]);
+    dbMocks.societeFindMany.mockResolvedValueOnce([
+      { id: 'soc-2', createdAt: new Date() },
+    ]);
     expect(await liaisonContactEntrepriseExiste('principal@societe.mg')).toBe(true);
   });
 
