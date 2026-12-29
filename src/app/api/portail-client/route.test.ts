@@ -7,12 +7,17 @@
  *   2. Si l'id du token pointe vers un assuré supprimé/recréé, re-résolution
  *      par e-mail au lieu d'un 404 définitif.
  *   3. Sans liaison possible, 403 actionnable mentionnant l'e-mail recherché.
+ *
+ * R2 — la re-résolution passe par la liaison CONTRÔLÉE (liaison-assure.ts /
+ * liaison-externe.ts : findMany + choix déterministe) : mocks adaptés aux
+ * requêtes findMany ; une ambiguïté (e-mail partagé) renvoie null → 403,
+ * jamais de fiche arbitraire.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { NextRequest } from 'next/server';
 
-// ─── Mocks de modules (hoistés) ──────────────────────────────────────────────
+// ─── Mocks de modules (hoistés) ──────────────────────────────────────────────────
 
 const jwtMocks = vi.hoisted(() => ({
   getToken: vi.fn(),
@@ -21,7 +26,6 @@ const jwtMocks = vi.hoisted(() => ({
 const dbMocks = vi.hoisted(() => ({
   utilisateurFindUnique: vi.fn(),
   assureFindUnique: vi.fn(),
-  assureFindFirst: vi.fn(),
   assureFindMany: vi.fn(),
   contratFindMany: vi.fn(),
   dossierFindMany: vi.fn(),
@@ -30,8 +34,8 @@ const dbMocks = vi.hoisted(() => ({
   dossierGroupBy: vi.fn(),
   baremeFindMany: vi.fn(),
   societeFindUnique: vi.fn(),
-  societeFindFirst: vi.fn(),
-  contactFindFirst: vi.fn(),
+  societeFindMany: vi.fn(),
+  contactFindMany: vi.fn(),
 }));
 
 vi.mock('next-auth/jwt', () => ({
@@ -44,7 +48,6 @@ vi.mock('@/lib/db', () => ({
     utilisateur: { findUnique: dbMocks.utilisateurFindUnique },
     assure: {
       findUnique: dbMocks.assureFindUnique,
-      findFirst: dbMocks.assureFindFirst,
       findMany: dbMocks.assureFindMany,
     },
     contrat: { findMany: dbMocks.contratFindMany },
@@ -56,8 +59,11 @@ vi.mock('@/lib/db', () => ({
       groupBy: dbMocks.dossierGroupBy,
     },
     bareme: { findMany: dbMocks.baremeFindMany },
-    societe: { findUnique: dbMocks.societeFindUnique, findFirst: dbMocks.societeFindFirst },
-    entrepriseContact: { findFirst: dbMocks.contactFindFirst },
+    societe: {
+      findUnique: dbMocks.societeFindUnique,
+      findMany: dbMocks.societeFindMany,
+    },
+    entrepriseContact: { findMany: dbMocks.contactFindMany },
   },
 }));
 
@@ -90,8 +96,9 @@ const ASSURE_COMPLET = {
 beforeEach(() => {
   vi.clearAllMocks();
   // Valeurs par défaut : collections vides (ayants droit, contrats, dossiers, barèmes)
-  dbMocks.societeFindFirst.mockResolvedValue(null); // aucune liaison par e-mail société
   dbMocks.assureFindMany.mockResolvedValue([]);
+  dbMocks.contactFindMany.mockResolvedValue([]); // re-résolution contrôlée : aucun contact par défaut
+  dbMocks.societeFindMany.mockResolvedValue([]); // re-résolution contrôlée : aucune société par défaut
   dbMocks.contratFindMany.mockResolvedValue([]);
   dbMocks.dossierFindMany.mockResolvedValue([]);
   // P2-02 : KPIs sur l'ensemble filtré (agrégations vides = aucun dossier)
@@ -125,7 +132,9 @@ describe('GET /api/portail-client — mode PORTAIL_CLIENT', () => {
       sessionVersion: 1,
       id: 'u1', role: 'PORTAIL_CLIENT', email: 'client@exemple.com', // pas d'assureId
     });
-    dbMocks.assureFindFirst.mockResolvedValue({ id: 'assure-1', societeId: 'soc-1' });
+    dbMocks.assureFindMany.mockResolvedValue([
+      { id: 'assure-1', societeId: 'soc-1', createdAt: new Date() },
+    ]);
     dbMocks.assureFindUnique.mockResolvedValue(ASSURE_COMPLET);
 
     const res = await GET(requeteGet());
@@ -135,7 +144,7 @@ describe('GET /api/portail-client — mode PORTAIL_CLIENT', () => {
     expect(body.type).toBe('PORTAIL_CLIENT');
     expect(body.assure.nom).toBe('RAKOTO');
     // La re-résolution a bien utilisé l'e-mail du token (jamais d'entrée client)
-    expect(dbMocks.assureFindFirst).toHaveBeenCalledWith(
+    expect(dbMocks.assureFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { email: { equals: 'client@exemple.com', mode: 'insensitive' } },
       })
@@ -151,7 +160,9 @@ describe('GET /api/portail-client — mode PORTAIL_CLIENT', () => {
     dbMocks.assureFindUnique
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(ASSURE_COMPLET);
-    dbMocks.assureFindFirst.mockResolvedValue({ id: 'nouveau-id', societeId: 'soc-1' });
+    dbMocks.assureFindMany.mockResolvedValue([
+      { id: 'nouveau-id', societeId: 'soc-1', createdAt: new Date() },
+    ]);
 
     const res = await GET(requeteGet());
 
@@ -168,7 +179,7 @@ describe('GET /api/portail-client — mode PORTAIL_CLIENT', () => {
       sessionVersion: 1,
       id: 'u1', role: 'PORTAIL_CLIENT', email: 'sans.liaison@exemple.com',
     });
-    dbMocks.assureFindFirst.mockResolvedValue(null);
+    dbMocks.assureFindMany.mockResolvedValue([]); // re-résolution contrôlée : aucune fiche
 
     const res = await GET(requeteGet());
 
@@ -183,7 +194,6 @@ describe('GET /api/portail-client — mode PORTAIL_CLIENT', () => {
   it('403 sans e-mail dans le token : message générique sans parenthèses vides', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     jwtMocks.getToken.mockResolvedValue({ sessionVersion: 1, id: 'u1', role: 'PORTAIL_CLIENT' });
-    dbMocks.assureFindFirst.mockResolvedValue(null);
 
     const res = await GET(requeteGet());
 
@@ -196,11 +206,14 @@ describe('GET /api/portail-client — mode PORTAIL_CLIENT', () => {
 });
 
 describe('GET /api/portail-client — mode CONTACT_ENTREPRISE', () => {
-  it('auto-répare un token sans societeId via le contact d\'entreprise', async () => {    jwtMocks.getToken.mockResolvedValue({
+  it('auto-répare un token sans societeId via le contact d\'entreprise', async () => {
+    jwtMocks.getToken.mockResolvedValue({
       sessionVersion: 1,
       id: 'u2', role: 'CONTACT_ENTREPRISE', email: 'contact@entreprise.mg', // pas de societeId
     });
-    dbMocks.contactFindFirst.mockResolvedValue({ societeId: 'soc-1' });
+    dbMocks.contactFindMany.mockResolvedValue([
+      { societeId: 'soc-1', createdAt: new Date() },
+    ]);
     dbMocks.societeFindUnique.mockResolvedValue({ id: 'soc-1', nom: 'Société A' });
 
     const res = await GET(requeteGet());
@@ -209,7 +222,7 @@ describe('GET /api/portail-client — mode CONTACT_ENTREPRISE', () => {
     const body = await res.json();
     expect(body.type).toBe('CONTACT_ENTREPRISE');
     expect(body.societe.nom).toBe('Société A');
-    expect(dbMocks.contactFindFirst).toHaveBeenCalledWith(
+    expect(dbMocks.contactFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { email: { equals: 'contact@entreprise.mg', mode: 'insensitive' } },
       })
@@ -222,7 +235,7 @@ describe('GET /api/portail-client — mode CONTACT_ENTREPRISE', () => {
       sessionVersion: 1,
       id: 'u2', role: 'CONTACT_ENTREPRISE', email: 'orphelin@entreprise.mg',
     });
-    dbMocks.contactFindFirst.mockResolvedValue(null);
+    dbMocks.contactFindMany.mockResolvedValue([]); // re-résolution contrôlée : aucun contact
 
     const res = await GET(requeteGet());
 
