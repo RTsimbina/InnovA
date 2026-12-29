@@ -656,4 +656,43 @@ export const questionsAssure: QuestionDef[] = [
       );
     },
   },
+
+  // ─── Ayants droit (Volet F — extension E4) ────────────────────────────────
+  {
+    id: 'ASSURE_AYANTS_DROIT',
+    role: 'PORTAIL_CLIENT',
+    categorie: 'Ma famille',
+    question: 'Qui sont mes ayants droit rattachés ?',
+    params: [],
+    presentation: 'LISTE',
+    note: 'Données minimales : identité, rattachement et couverture — aucune donnée médicale.',
+    async impl(ctx) {
+      const { ids } = await scopeAssure(ctx);
+      const membres = await db.assure.findMany({
+        where: { id: { in: ids }, actif: true },
+        orderBy: [{ typeBeneficiaire: 'asc' }, { nom: 'asc' }],
+        take: LIMITE_LISTE,
+        select: { nom: true, prenom: true, typeBeneficiaire: true, matricule: true, dateEffet: true },
+      });
+      const principaux = membres.filter((m) => m.typeBeneficiaire === 'ASSURE').length;
+      if (membres.length === 0) return resultatVide(T('Mes ayants droit'));
+      return resultatListe(
+        T('Votre famille rattachée'),
+        [
+          { key: 'nom', label: 'Nom', type: 'texte' },
+          { key: 'type', label: 'Rattachement', type: 'texte' },
+          { key: 'matricule', label: 'Matricule', type: 'texte' },
+          { key: 'effet', label: 'Couverture depuis', type: 'texte' },
+        ],
+        membres.map((m) => ({
+          nom: [m.nom, m.prenom].filter(Boolean).join(' '),
+          type: m.typeBeneficiaire === 'ASSURE' ? 'Assuré principal' : m.typeBeneficiaire === 'CONJOINT' ? 'Conjoint' : 'Enfant',
+          matricule: m.matricule ?? '—',
+          effet: m.dateEffet ? m.dateEffet.toLocaleDateString('fr-FR') : '—',
+        })),
+        membres.length,
+        `${fmtNb(membres.length)} membre(s) de votre périmètre familial, dont ${fmtNb(principaux)} assuré(s) principal/aux. Aucune donnée médicale n'est incluse.`
+      );
+    },
+  },
 ];

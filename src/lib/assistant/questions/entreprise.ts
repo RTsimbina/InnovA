@@ -92,9 +92,10 @@ export const questionsEntreprise: QuestionDef[] = [
     id: 'ENTREPRISE_ASSURES_MULTI_DOSSIERS',
     role: 'CONTACT_ENTREPRISE',
     categorie: 'Nos assurés',
-    question: 'Quels assurés ont plusieurs dossiers en cours ?',
+    question: "Combien d'assurés ont plusieurs dossiers en cours ?",
     params: [],
-    presentation: 'TABLEAU',
+    presentation: 'NOMBRE',
+    note: "Réponse agrégée par défaut — aucune liste nominative d'utilisation des soins n'est présentée à l'employeur (protection contre la réidentification, Volet F / arbitrage R1).",
     async impl(ctx) {
       const societeId = scopeSociete(ctx);
       const rows = await db.dossier.groupBy({
@@ -103,32 +104,11 @@ export const questionsEntreprise: QuestionDef[] = [
         _count: { assureId: true },
         having: { assureId: { _count: { gte: 2 } } },
       });
-      if (rows.length === 0) return resultatVide(T('Assurés multi-dossiers'));
-      const ids = rows.map((r) => r.assureId!);
-      const assures = await db.assure.findMany({
-        where: { id: { in: ids } },
-        select: { id: true, nom: true, prenom: true, matricule: true },
-      });
-      const map = new Map(assures.map((a) => [a.id, a]));
-      const lignes = rows
-        .map((r) => ({
-          nom: map.has(r.assureId!)
-            ? [map.get(r.assureId!)!.nom, map.get(r.assureId!)!.prenom].filter(Boolean).join(' ')
-            : 'Inconnu',
-          matricule: map.get(r.assureId!)?.matricule ?? '—',
-          nb: r._count.assureId,
-        }))
-        .sort((a, b) => b.nb - a.nb)
-        .slice(0, LIMITE_LISTE);
-      return resultatTableau(
-        T('Assurés avec plusieurs dossiers en cours'),
-        [
-          { key: 'nom', label: 'Assuré', type: 'texte' },
-          { key: 'matricule', label: 'Matricule', type: 'texte' },
-          { key: 'nb', label: 'Dossiers en cours', type: 'nombre' },
-        ],
-        lignes, lignes.length,
-        `${lignes.length} assuré(s) ont plusieurs dossiers en cours simultanément.`);
+      const nbAssures = rows.length;
+      const nbDossiers = rows.reduce((s, r) => s + r._count.assureId, 0);
+      if (nbAssures === 0) return resultatVide(T('Assurés multi-dossiers'));
+      return resultatNombre(T('Assurés avec plusieurs dossiers en cours'), nbAssures,
+        `${fmtNb(nbAssures)} assuré(s) ont plusieurs dossiers en cours (${fmtNb(nbDossiers)} dossier(s) au total). La liste nominative n'est pas présentée : consultez « nos dossiers en cours » pour le suivi administratif.`);
     },
   },
 
@@ -490,6 +470,45 @@ export const questionsEntreprise: QuestionDef[] = [
       if (total === 0) return resultatVide(T('Évolution de l\u2019utilisation'), periode);
       return resultatGraphique(T('Évolution de l\u2019utilisation des prestations'), serie, 'Dossiers reçus',
         `${fmtNb(total)} dossier(s) reçus — ${periode.label}.`, periode);
+    },
+  },
+
+  // ─── Appels de fonds (Volet F — extension E1) ─────────────────────────────
+  {
+    id: 'ENTREPRISE_APPELS_FONDS_STATUT',
+    role: 'CONTACT_ENTREPRISE',
+    categorie: 'Appels de fonds',
+    question: 'Où en sont nos appels de fonds ?',
+    params: [],
+    presentation: 'TABLEAU',
+    note: "Appels de fonds rattachés aux contrats de votre société uniquement — aucune donnée d'une autre société.",
+    async impl(ctx) {
+      const societeId = scopeSociete(ctx);
+      const appels = await db.appelDeFonds.findMany({
+        where: { contrat: { societeId } },
+        orderBy: [{ dateAppel: 'desc' }],
+        take: LIMITE_LISTE,
+        select: { reference: true, montant: true, dateAppel: true, statut: true },
+      });
+      if (appels.length === 0) return resultatVide(T('Appels de fonds'));
+      const nonRegles = appels.filter((a) => a.statut !== 'PAYE');
+      const resteDu = nonRegles.reduce((s, a) => s + enNombre(a.montant), 0);
+      return resultatTableau(
+        T('Appels de fonds de votre société'),
+        [
+          { key: 'reference', label: 'Référence', type: 'texte' },
+          { key: 'date', label: "Date d'appel", type: 'texte' },
+          { key: 'montant', label: 'Montant', type: 'montant' },
+          { key: 'statut', label: 'Statut', type: 'texte' },
+        ],
+        appels.map((a) => ({
+          reference: a.reference ?? '—',
+          date: a.dateAppel.toLocaleDateString('fr-FR'),
+          montant: round2(enNombre(a.montant)),
+          statut: statutLabel(a.statut),
+        })),
+        appels.length,
+        `${fmtNb(appels.length)} appel(s) au total — ${fmtAr(round2(resteDu))} restant(s) dû(s) sur ${fmtNb(nonRegles.length)} appel(s) non réglé(s).`);
     },
   },
 ];

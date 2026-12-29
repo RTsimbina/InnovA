@@ -72,11 +72,14 @@ export async function GET(request: NextRequest) {
       parRole.set(q.role, (parRole.get(q.role) ?? 0) + 1);
       ids.add(q.id);
     }
+    // Volet F (28/12/2026) : 203 questions — 200 initiales + 3 extensions des
+    // catalogues externes (E1 entreprise, E4 assuré, E5 prestataire).
+    const TOTAL_ATTENDU = 203;
     const integrite = {
       total: CATALOGUE.length,
       uniques: ids.size,
       parRole: Object.fromEntries(parRole),
-      conforme: CATALOGUE.length === 200 && ids.size === 200 && parRole.size === 10,
+      conforme: CATALOGUE.length === TOTAL_ATTENDU && ids.size === TOTAL_ATTENDU && parRole.size === 10,
     };
 
     const [totalConversations, totalMessages, conversations24h] = await Promise.all([
