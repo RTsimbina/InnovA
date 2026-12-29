@@ -3,7 +3,8 @@ import CredentialsProvider from 'next-auth/providers/credentials';
 import { compare } from 'bcryptjs';
 import { db } from '@/lib/db';
 import { ROLES } from '@/lib/referentiels';
-import { resoudreLiaisonContactEntreprise } from '@/lib/liaison-externe';
+import { resoudreLiaisonContactEntrepriseAvecControle } from '@/lib/liaison-externe';
+import { resoudreLiaisonAssureAvecControle } from '@/lib/liaison-assure';
 import { resoudreLiaisonPrestataireAvecControle } from '@/lib/liaison-prestataire';
 import { getClientIp } from '@/lib/rate-limit';
 import {
@@ -169,14 +170,20 @@ export const authOptions: NextAuthOptions = {
         const emailLiaison = user.email.trim();
 
         if (user.role === 'PORTAIL_CLIENT') {
-          // Rechercher l'assuré correspondant à cet e-mail
-          const assure = await db.assure.findFirst({
-            where: { email: { equals: emailLiaison, mode: 'insensitive' } },
-            select: { id: true, societeId: true },
-          });
-          if (assure) {
-            assureId = assure.id;
-            societeId = assure.societeId ?? undefined;
+          // Liaison CONTRÔLÉE (R2) : résolution déterministe (fiche la plus
+          // ancienne) + garde d'ambiguïté — un e-mail partagé par plusieurs
+          // fiches Assuré ne produit AUCUNE liaison dans le token : le portail
+          // refusera (403) tant que l'ambiguïté n'est pas corrigée
+          // (miroir du traitement PRESTATAIRE).
+          const liaison = await resoudreLiaisonAssureAvecControle(emailLiaison);
+          if (liaison.statut === 'OK') {
+            assureId = liaison.assureId;
+            societeId = liaison.societeId ?? undefined;
+          } else if (liaison.statut === 'AMBIGU') {
+            console.error(
+              `[AUTH] Compte PORTAIL_CLIENT "${user.email}" : e-mail partagé par ${liaison.nbFiches} fiches ` +
+              `Assuré — liaison refusée (fail-closed). Corriger les e-mails des assurés concernés.`
+            );
           } else {
             console.warn(
               `[AUTH] Compte PORTAIL_CLIENT "${user.email}" : aucun Assure en base avec cet e-mail. ` +
@@ -186,9 +193,19 @@ export const authOptions: NextAuthOptions = {
         } else if (user.role === 'CONTACT_ENTREPRISE') {
           // Résoudre la société : contact déclaré (EntrepriseContact), e-mail
           // du contact principal (« Modifier la société ») ou e-mail société.
-          const liaison = await resoudreLiaisonContactEntreprise(emailLiaison);
-          if (liaison) {
+          // Liaison CONTRÔLÉE (R2) : un e-mail partagé par plusieurs fiches
+          // d'une même source (contacts, sociétés) ne produit AUCUNE liaison
+          // dans le token — le portail refusera (403) tant que l'ambiguïté
+          // n'est pas corrigée (miroir du traitement PRESTATAIRE).
+          const liaison = await resoudreLiaisonContactEntrepriseAvecControle(emailLiaison);
+          if (liaison.statut === 'OK') {
             societeId = liaison.societeId;
+          } else if (liaison.statut === 'AMBIGU') {
+            console.error(
+              `[AUTH] Compte CONTACT_ENTREPRISE "${user.email}" : e-mail partagé par ${liaison.nbFiches} ` +
+              `fiche(s) de la source « ${liaison.source} » — liaison refusée (fail-closed). ` +
+              `Corriger les fiches (Sociétés → Contacts / « Modifier la société »).`
+            );
           } else {
             console.warn(
               `[AUTH] Compte CONTACT_ENTREPRISE "${user.email}" : aucun EntrepriseContact ni Societe ` +

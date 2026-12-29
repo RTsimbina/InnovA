@@ -15,6 +15,12 @@
  *
  * Pattern de mocking : vi.mock HOISTÉS au top-level avec vi.fn() mutables
  * (pattern du projet) — reconfigurés par scénario dans chaque test.
+ *
+ * R2 : les mocks des liaisons externes portent AUSSI les résolutions
+ * contrôlées (resoudreLiaisonContactEntrepriseAvecControle,
+ * resoudreLiaisonAssureAvecControle) désormais appelées par auth.ts à la
+ * connexion — aucune de ces branches n'est déclenchée par ces tests (rôles
+ * internes) mais les mocks sont complets pour la robustesse future.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -56,6 +62,8 @@ const lockoutMock = vi.hoisted(() => ({
 
 const liaisonMock = vi.hoisted(() => ({
   resoudreLiaisonContactEntreprise: vi.fn(),
+  resoudreLiaisonContactEntrepriseAvecControle: vi.fn(),
+  resoudreLiaisonAssureAvecControle: vi.fn(),
   resoudreLiaisonPrestataireAvecControle: vi.fn(),
 }));
 
@@ -69,6 +77,10 @@ vi.mock('@/lib/login-policy', () => loginPolicyMock);
 vi.mock('@/lib/account-lockout', () => lockoutMock);
 vi.mock('@/lib/liaison-externe', () => ({
   resoudreLiaisonContactEntreprise: liaisonMock.resoudreLiaisonContactEntreprise,
+  resoudreLiaisonContactEntrepriseAvecControle: liaisonMock.resoudreLiaisonContactEntrepriseAvecControle,
+}));
+vi.mock('@/lib/liaison-assure', () => ({
+  resoudreLiaisonAssureAvecControle: liaisonMock.resoudreLiaisonAssureAvecControle,
 }));
 vi.mock('@/lib/liaison-prestataire', () => ({
   resoudreLiaisonPrestataireAvecControle: liaisonMock.resoudreLiaisonPrestataireAvecControle,
@@ -330,7 +342,7 @@ describe('authorizeRequest — porte de révocation centralisée', () => {
     expect(r.authorized).toBe(true);
   });
 
-  it('matrice des accès : surcharge AUCUN posée par l\u2019admin → 403 même pour une session valide', async () => {
+  it('matrice des accès : surcharge AUCUN posée par l\'admin → 403 même pour une session valide', async () => {
     jwtMock.getToken.mockResolvedValue({ id: 'u1', role: 'ADMINISTRATEUR', sessionVersion: 3 });
     dbMock.utilisateur.findUnique.mockResolvedValue({ actif: true, sessionVersion: 3 });
     dbMock.permissionUtilisateur.findMany.mockResolvedValue([
@@ -343,7 +355,7 @@ describe('authorizeRequest — porte de révocation centralisée', () => {
     expect(r.error).toContain('Accès');
   });
 
-  it('matrice illisible (base indisponible) → 503 fail-closed, jamais d\u2019ouverture', async () => {
+  it('matrice illisible (base indisponible) → 503 fail-closed, jamais d\'ouverture', async () => {
     jwtMock.getToken.mockResolvedValue({ id: 'u1', role: 'ADMINISTRATEUR', sessionVersion: 3 });
     dbMock.utilisateur.findUnique.mockResolvedValue({ actif: true, sessionVersion: 3 });
     dbMock.permissionUtilisateur.findMany.mockRejectedValue(new Error('base indisponible'));

@@ -4,7 +4,8 @@ import { hash } from 'bcryptjs';
 import { db } from '@/lib/db';
 import { checkAuth } from '@/lib/authorize';
 import { logParametreChange, getUserInfoFromRequest } from '@/lib/audit-log';
-import { liaisonContactEntrepriseExiste } from '@/lib/liaison-externe';
+import { liaisonContactEntrepriseExiste, resoudreLiaisonContactEntrepriseAvecControle } from '@/lib/liaison-externe';
+import { liaisonAssureExiste, resoudreLiaisonAssureAvecControle } from '@/lib/liaison-assure';
 import { liaisonPrestataireExiste, resoudreLiaisonPrestataireAvecControle } from '@/lib/liaison-prestataire';
 import { parseJsonBody } from '@/lib/validation/parse';
 import {
@@ -37,13 +38,14 @@ const estRoleExterneLiaison = (role: string): boolean =>
 // votre compte ». On refuse donc la création/modification d'un compte externe
 // sans liaison existante (422) au lieu de produire un compte cassé
 // découvrable seulement au login.
+//
+// R2 — les trois liaisons passent par les modules CONTRÔLÉS
+// (liaison-assure.ts / liaison-externe.ts / liaison-prestataire.ts) : la
+// détection d'ambiguïté y est centralisée et tracée côté serveur.
 async function liaisonExterneExiste(role: string, email: string): Promise<boolean> {
   if (role === 'PORTAIL_CLIENT') {
-    const assure = await db.assure.findFirst({
-      where: { email: { equals: email, mode: 'insensitive' } },
-      select: { id: true },
-    });
-    return !!assure;
+    // Fiche Assuré portant cet e-mail (liaison contrôlée — cf. liaison-assure.ts).
+    return liaisonAssureExiste(email);
   }
   if (role === 'CONTACT_ENTREPRISE') {
     // Contact déclaré, e-mail du contact principal (« Modifier la société »)
@@ -85,6 +87,52 @@ async function refuserSiLiaisonPrestataireAmbigue(
       erreur:
         `L'e-mail « ${email} » est partagé par ${controlee.nbFiches} fiches prestataire : la liaison du portail serait ambiguë (fiche la plus ancienne, sans garantie d'être la bonne). ` +
         `Corrigez les fiches dans GESTION → Prestataires (un e-mail distinct par établissement) ou utilisez un e-mail présent sur une seule fiche.`,
+    },
+    { status: 409 }
+  );
+}
+
+/**
+ * PORTAIL_CLIENT — garde d'ambiguïté de la liaison (R2, miroir PRESTATAIRE) :
+ * un e-mail partagé par plusieurs fiches Assuré (doublon de saisie, fusion de
+ * famille) rendrait la liaison portail imprévisible — la résolution prend
+ * silencieusement la fiche la plus ancienne. Refus 409 : l'admin corrige les
+ * e-mails des fiches concernées ou utilise un e-mail présent sur une seule
+ * fiche.
+ */
+async function refuserSiLiaisonAssureAmbigue(
+  email: string
+): Promise<NextResponse | null> {
+  const controlee = await resoudreLiaisonAssureAvecControle(email);
+  if (controlee.statut !== 'AMBIGU') return null;
+  return NextResponse.json(
+    {
+      erreur:
+        `L'e-mail « ${email} » est partagé par ${controlee.nbFiches} fiches assuré : la liaison du portail serait ambiguë (fiche la plus ancienne, sans garantie d'être la bonne). ` +
+        `Corrigez les e-mails des fiches concernées dans la gestion des assurés ou utilisez un e-mail présent sur une seule fiche.`,
+    },
+    { status: 409 }
+  );
+}
+
+/**
+ * CONTACT_ENTREPRISE — garde d'ambiguïté de la liaison (R2, miroir
+ * PRESTATAIRE) : un e-mail partagé par plusieurs contacts d'entreprise ou
+ * plusieurs sociétés (contact principal / e-mail général) rendrait la liaison
+ * portail imprévisible. Refus 409 : l'admin corrige les contacts (Sociétés →
+ * Contacts), les e-mails des sociétés (« Modifier la société ») ou choisit un
+ * e-mail non partagé.
+ */
+async function refuserSiLiaisonContactAmbigue(
+  email: string
+): Promise<NextResponse | null> {
+  const controlee = await resoudreLiaisonContactEntrepriseAvecControle(email);
+  if (controlee.statut !== 'AMBIGU') return null;
+  return NextResponse.json(
+    {
+      erreur:
+        `L'e-mail « ${email} » est partagé par ${controlee.nbFiches} fiche(s) de la source « ${controlee.source} » : la liaison du portail serait ambiguë (fiche la plus ancienne, sans garantie d'être la bonne). ` +
+        `Corrigez les contacts (Sociétés → Contacts) ou les e-mails des sociétés (« Modifier la société »), ou utilisez un e-mail non partagé.`,
     },
     { status: 409 }
   );
@@ -254,7 +302,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// ─── POST : Creer un nouvel utilisateur ────────────────────────────────────────
+// ─── POST : Creer un nouvel utilisateur ─────────────────────────────────────────
 export async function POST(request: NextRequest) {
   const auth = await checkAuth(request);
   if (auth) return auth;
@@ -307,6 +355,16 @@ export async function POST(request: NextRequest) {
     // PRESTATAIRE : la liaison existe mais ne doit pas être ambiguë (409).
     if (role === 'PRESTATAIRE') {
       const refus = await refuserSiLiaisonPrestataireAmbigue(emailTrimmed);
+      if (refus) return refus;
+    }
+    // PORTAIL_CLIENT / CONTACT_ENTREPRISE (R2) : les liaisons existantes ne
+    // doivent pas être ambiguës (409) — miroir de la garde prestataire.
+    if (role === 'PORTAIL_CLIENT') {
+      const refus = await refuserSiLiaisonAssureAmbigue(emailTrimmed);
+      if (refus) return refus;
+    }
+    if (role === 'CONTACT_ENTREPRISE') {
+      const refus = await refuserSiLiaisonContactAmbigue(emailTrimmed);
       if (refus) return refus;
     }
 
@@ -457,6 +515,15 @@ export async function PUT(request: NextRequest) {
         const refus = await refuserSiLiaisonPrestataireAmbigue(emailFinal);
         if (refus) return refus;
       }
+      // PORTAIL_CLIENT / CONTACT_ENTREPRISE (R2) : même garde d'ambiguïté.
+      if (roleFinal === 'PORTAIL_CLIENT') {
+        const refus = await refuserSiLiaisonAssureAmbigue(emailFinal);
+        if (refus) return refus;
+      }
+      if (roleFinal === 'CONTACT_ENTREPRISE') {
+        const refus = await refuserSiLiaisonContactAmbigue(emailFinal);
+        if (refus) return refus;
+      }
     }
 
     if (password !== undefined) {
@@ -480,7 +547,7 @@ export async function PUT(request: NextRequest) {
       data.sessionVersion = { increment: 1 };
     }
 
-    // ─── R2 — serviceResponsable (portée « son service ») ────────────────────
+    // ─── R2 — serviceResponsable (portée « son service ») ────────────────
     // Règle croisée : un compte RESPONSABLE_SERVICE DOIT conserver un service
     // géré (la mise à jour étant partielle, le service peut déjà être posé en
     // base) ; tout autre rôle ne porte JAMAIS de service (suppression).
@@ -595,7 +662,7 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    // ─── P1 « Révocation des sessions » ────────────────────────────────────
+    // ─── P1 « Révocation des sessions » ────────────────────────────────
     // Un changement RÉEL de statut (désactivation OU réactivation) incrémente
     // Utilisateur.sessionVersion DANS LA MÊME TRANSACTION : tout jeton JWT
     // émis avant l'opération porte une version périmée et est REFUSÉ à la

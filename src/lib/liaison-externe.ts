@@ -9,34 +9,77 @@
 // Avant ce module, seule la source 1 était reconnue : créer un compte
 // CONTACT_ENTREPRISE avec l'e-mail du contact principal échouait (422 à la
 // création, « Aucune société liée » au portail).
+//
+// GARDE D'AMBIGUÏTÉ (R2 — miroir liaison-prestataire) : chaque source est
+// désormais également disponible en version CONTRÔLÉE (findMany + choix
+// déterministe « fiche la plus ancienne ») : un e-mail partagé par plusieurs
+// fiches D'UNE MÊME source est TRACÉ (console.error actionnable) et EXPOSÉ
+// aux appelants critiques — le login et la création de compte REFUSENT au
+// lieu de servir une société imprévisible. La fonction historique conserve
+// son comportement (première correspondance déterministe) pour les appelants
+// non critiques (re-résolution de secours du portail, seed, diagnostic).
 
 import { db } from './db';
 
+export type SourceLiaisonContact = 'CONTACT' | 'SOCIETE_PRINCIPAL' | 'SOCIETE_EMAIL';
+
 export type LiaisonContact =
-  | { societeId: string; source: 'CONTACT' | 'SOCIETE_PRINCIPAL' | 'SOCIETE_EMAIL' }
+  | { societeId: string; source: SourceLiaisonContact }
   | null;
+
+/** Résolution contrôlée : résultat déterministe + détection d'ambiguïté par source. */
+export type LiaisonContactControlee =
+  | { statut: 'OK'; societeId: string; source: SourceLiaisonContact }
+  | { statut: 'AMBIGU'; nbFiches: number; societeId: string; source: SourceLiaisonContact }
+  | { statut: 'AUCUNE' };
 
 /** Correspondance d'e-mail insensible à la casse (les e-mails sont trimés). */
 const parEmail = (email: string) => ({ equals: email, mode: 'insensitive' as const });
 
 /**
- * Résout la société d'un compte CONTACT_ENTREPRISE par e-mail :
- * contact déclaré, puis e-mail du contact principal, puis e-mail général de
- * la société. null si aucune liaison.
+ * Résolution CONTRÔLÉE de la société d'un compte CONTACT_ENTREPRISE par
+ * e-mail : contact déclaré, puis e-mail du contact principal, puis e-mail
+ * général de la société (ordre de priorité inchangé). Dans chaque source :
+ *   - 1 fiche éligible → OK ;
+ *   - plusieurs fiches → AMBIGU (choix déterministe conservé : la plus
+ *     ancienne) + trace serveur actionnable ;
+ *   - aucune fiche → passage à la source suivante.
  */
-export async function resoudreLiaisonContactEntreprise(
+export async function resoudreLiaisonContactEntrepriseAvecControle(
   email: string
-): Promise<LiaisonContact> {
+): Promise<LiaisonContactControlee> {
   const emailProper = email.trim();
-  if (!emailProper) return null;
+  if (!emailProper) return { statut: 'AUCUNE' };
 
-  // 1) Contact déclaré (prioritaire : liaison par représentant)
-  const contact = await db.entrepriseContact.findFirst({
+  // 1) Contact déclaré (prioritaire : liaison par représentant).
+  //    Seuls les contacts réellement rattachés à une société sont éligibles
+  //    (un contact orphelin passe à la source suivante, comme avant).
+  const contacts = await db.entrepriseContact.findMany({
     where: { email: parEmail(emailProper) },
-    select: { societeId: true },
+    select: { societeId: true, createdAt: true },
+    orderBy: { createdAt: 'asc' },
   });
-  if (contact?.societeId) {
-    return { societeId: contact.societeId, source: 'CONTACT' };
+  const contactsEligibles = contacts.filter((c) => c.societeId);
+  if (contactsEligibles.length === 1) {
+    return {
+      statut: 'OK',
+      societeId: contactsEligibles[0].societeId,
+      source: 'CONTACT',
+    };
+  }
+  if (contactsEligibles.length > 1) {
+    console.error(
+      `[LIAISON CONTACT ENTREPRISE] E-mail « ${emailProper} » partagé par ` +
+      `${contactsEligibles.length} contacts d'entreprise — liaison REFUSÉE par le login ` +
+      `et la création de comptes (fail-closed). Corriger les contacts (Sociétés → ` +
+      `Contacts) ou utiliser un e-mail distinct par contact.`
+    );
+    return {
+      statut: 'AMBIGU',
+      nbFiches: contactsEligibles.length,
+      societeId: contactsEligibles[0].societeId,
+      source: 'CONTACT',
+    };
   }
 
   // 2) E-mail du contact principal (« Modifier la société »)
@@ -45,12 +88,31 @@ export async function resoudreLiaisonContactEntreprise(
   // On ne la laisse PAS remonter — elle casserait le login, le portail et la
   // liste des utilisateurs — on passe simplement à la source 3.
   try {
-    const societeParPrincipal = await db.societe.findFirst({
+    const societesPrincipal = await db.societe.findMany({
       where: { emailContactPrincipal: parEmail(emailProper) },
-      select: { id: true },
+      select: { id: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
     });
-    if (societeParPrincipal) {
-      return { societeId: societeParPrincipal.id, source: 'SOCIETE_PRINCIPAL' };
+    if (societesPrincipal.length === 1) {
+      return {
+        statut: 'OK',
+        societeId: societesPrincipal[0].id,
+        source: 'SOCIETE_PRINCIPAL',
+      };
+    }
+    if (societesPrincipal.length > 1) {
+      console.error(
+        `[LIAISON CONTACT ENTREPRISE] E-mail « ${emailProper} » partagé par ` +
+        `${societesPrincipal.length} sociétés (contact principal) — liaison REFUSÉE par le ` +
+        `login et la création de comptes (fail-closed). Corriger les e-mails dans ` +
+        `« Modifier la société ».`
+      );
+      return {
+        statut: 'AMBIGU',
+        nbFiches: societesPrincipal.length,
+        societeId: societesPrincipal[0].id,
+        source: 'SOCIETE_PRINCIPAL',
+      };
     }
   } catch (error) {
     console.warn(
@@ -61,14 +123,48 @@ export async function resoudreLiaisonContactEntreprise(
   }
 
   // 3) E-mail général de la société (flux historique)
-  const societeParEmail = await db.societe.findFirst({
+  const societesParEmail = await db.societe.findMany({
     where: { email: parEmail(emailProper) },
-    select: { id: true },
+    select: { id: true, createdAt: true },
+    orderBy: { createdAt: 'asc' },
   });
-  if (societeParEmail) {
-    return { societeId: societeParEmail.id, source: 'SOCIETE_EMAIL' };
+  if (societesParEmail.length === 1) {
+    return {
+      statut: 'OK',
+      societeId: societesParEmail[0].id,
+      source: 'SOCIETE_EMAIL',
+    };
+  }
+  if (societesParEmail.length > 1) {
+    console.error(
+      `[LIAISON CONTACT ENTREPRISE] E-mail « ${emailProper} » partagé par ` +
+      `${societesParEmail.length} sociétés (e-mail général) — liaison REFUSÉE par le login ` +
+      `et la création de comptes (fail-closed). Corriger les e-mails généraux des sociétés.`
+    );
+    return {
+      statut: 'AMBIGU',
+      nbFiches: societesParEmail.length,
+      societeId: societesParEmail[0].id,
+      source: 'SOCIETE_EMAIL',
+    };
   }
 
+  return { statut: 'AUCUNE' };
+}
+
+/**
+ * Résolution historique : première correspondance déterministe (fiche la plus
+ * ancienne de la première source non vide), null si aucune. Délègue à la
+ * version contrôlée — l'ambiguïté est tracée côté serveur pour tous les
+ * appelants (login compris).
+ */
+export async function resoudreLiaisonContactEntreprise(
+  email: string
+): Promise<LiaisonContact> {
+  const controlee = await resoudreLiaisonContactEntrepriseAvecControle(email);
+  if (controlee.statut === 'OK' || controlee.statut === 'AMBIGU') {
+    return { societeId: controlee.societeId, source: controlee.source };
+  }
   return null;
 }
 
