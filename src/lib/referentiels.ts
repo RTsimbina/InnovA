@@ -7,7 +7,7 @@
 // voir src/lib/statuts.ts. Pour les prestations, voir src/lib/prestations.ts.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// ─── Types ──────────────────────────────────────────────────────────────────
+// ─── Types ──────────────────────────────────────────────────────────────
 
 export interface ReferentielItem {
   /** Valeur technique stockée en base */
@@ -153,7 +153,7 @@ export function normaliserMoyenPaiement(valeur: string | null | undefined): stri
   return v;
 }
 
-// ─── Catégories de dossier ──────────────────────────────────────────────────
+// ─── Catégories de dossier ──────────────────────────────────────────────
 
 export const CATEGORIES_DOSSIER: ReferentielItem[] = [
   { valeur: 'REMBOURSEMENT_ASSURE', label: 'Remboursement Assuré' },
@@ -167,6 +167,10 @@ export const TYPES_JUSTIFICATIF: ReferentielItem[] = [
   { valeur: 'ORDONNANCE', label: 'Ordonnance' },
   { valeur: 'RIB', label: 'RIB' },
   { valeur: 'CARNET_SOINS', label: 'Carnet de soins' },
+  // Refonte TP/RD (2026-12) : catégorie explicitement demandée par la
+  // spécification TP §5 (« feuilles de soins »). Valeur ADDITIVE — les
+  // justificatifs historiques (FACTURE, ORDONNANCE…) restent inchangés.
+  { valeur: 'FEUILLE_SOINS', label: 'Feuille de soins' },
   { valeur: 'DECOMPTE', label: 'Décompte' },
   { valeur: 'AUTRE', label: 'Autre' },
 ];
