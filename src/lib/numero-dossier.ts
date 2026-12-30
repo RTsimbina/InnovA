@@ -39,11 +39,28 @@ export async function genererNumeroDossier(
   annee: number,
   decalage = 0
 ): Promise<string> {
+  const { numero } = await genererNumeroDossierEtSequence(tx, annee, decalage);
+  return numero;
+}
+
+/**
+ * Variante pour la refonte TP/RD (2026-12) : renvoie le numéro ET sa séquence —
+ * la référence du flux (numéro TP / numéro de demande RD) est construite en
+ * miroir de cette séquence (src/lib/numero-references.ts), ce qui lui transmet
+ * l'unicité arbitrée par la contrainte UNIQUE sans nouvelle contrainte ni
+ * migration. Le comportement historique est préservé via genererNumeroDossier.
+ */
+export async function genererNumeroDossierEtSequence(
+  tx: Pick<Prisma.TransactionClient, 'dossier'>,
+  annee: number,
+  decalage = 0
+): Promise<{ numero: string; sequence: number }> {
   const prefixe = prefixeNumeroDossier(annee);
   const total = await tx.dossier.count({
     where: { numeroDossier: { startsWith: prefixe } },
   });
-  return formaterNumeroDossier(annee, total + 1 + decalage);
+  const sequence = total + 1 + Math.max(0, Math.floor(decalage));
+  return { numero: formaterNumeroDossier(annee, sequence), sequence };
 }
 
 /**

@@ -61,7 +61,9 @@ export async function POST(request: NextRequest) {
     // conservé) ni de vecteur d'injection (Content-Disposition, clé blob).
     const nomFichier = nomFichierSecurise(file.name);
 
-    const typesAutorises = ['FACTURE', 'ORDONNANCE', 'RIB', 'CARNET_SOINS', 'DECOMPTE', 'AUTRE'];
+    // Refonte TP/RD (2026-12) : FEUILLE_SOINS ajoutée (source : TYPES_JUSTIFICATIF
+    // de src/lib/referentiels.ts — la liste du serveur suit le référentiel).
+    const typesAutorises = ['FACTURE', 'ORDONNANCE', 'RIB', 'CARNET_SOINS', 'FEUILLE_SOINS', 'DECOMPTE', 'AUTRE'];
     if (!typesAutorises.includes(type)) {
       return NextResponse.json({ erreur: 'Type de justificatif invalide' }, { status: 400 });
     }
@@ -91,7 +93,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // ─── Validation du CONTENU (magic bytes) ────────────────────────────────
+    // ─── Validation du CONTENU (magic bytes) ────────────────────────
     // Le MIME déclaré et l'extension viennent du client et peuvent mentir.
     // On refuse tout contenu qui n'est pas un vrai PDF/JPEG/PNG/WebP
     // (ex : script HTML renommé .pdf, polyglottes).
@@ -162,7 +164,7 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    // ─── Journal d'audit (création) ─────────────────────────────────────────
+    // ─── Journal d'audit (création) ─────────────────────────────────────
     await logAuditOperation({
       entite: 'Justificatif',
       entiteId: justificatif.id,
@@ -193,7 +195,7 @@ export async function POST(request: NextRequest) {
   }
 }
 
-// ─── GET : Téléchargement d'un justificatif ─────────────────────────────────
+// ─── GET : Téléchargement d'un justificatif ─────────────────────────────
 // Gère les deux modes : data URI (justificatifs historiques) et URL blob
 // (stockage objet — le binaire est proxifié serveur, l'URL du stockage
 // n'est JAMAIS exposée au client). A-04 : le périmètre société s'applique
@@ -245,7 +247,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ erreur: 'Fichier inaccessible ou corrompu' }, { status: 500 });
     }
 
-    // ─── Journal d'audit (consultation / téléchargement) ────────────────────
+    // ─── Journal d'audit (consultation / téléchargement) ────────────────
     const { nom, id: userId, role } = await getUserInfoFromRequest(request);
     await logParametreChange({
       entite: 'Justificatif',

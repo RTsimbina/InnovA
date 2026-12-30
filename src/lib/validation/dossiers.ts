@@ -60,6 +60,10 @@ export const dossierCreateSchema = z.object({
       z.object({
         numeroFacture: texteCourt(100, "Le numéro de facture"),
         montant: montantNonNegatif.refine((v) => v > 0, "Le montant de chaque facture doit être strictement positif"),
+        // Refonte TP/RD (2026-12) : date propre de la facture (si disponible
+        // à la réception). Colonne additive FactureDossier.dateFacture —
+        // NULLable, les réceptions historiques restent sans date.
+        dateFacture: dateOptionnelle,
         commentaire: texteOptionnel(500).optional(),
       })
     )
@@ -71,8 +75,17 @@ export const dossierCreateSchema = z.object({
   nombrePiecesDeclare: z.number().int().min(0).max(10000).nullish(),
   // Cartographie RD : numéro de la demande déposée par l'assuré (référence
   // principale du flux, miroir du numéro TP) — les pièces sont regroupées
-  // sous ce numéro.
+  // sous ce numéro. Refonte 2026-12 : le formulaire de réception ne le saisit
+  // plus (généré côté serveur, src/lib/numero-references.ts) ; la valeur
+  // fournie (imports, compatibilité) reste acceptée et contrôlée en unicité.
   numeroDemande: texteOptionnel(100),
+  // ─── Refonte TP/RD (2026-12) — priorité posée à la réception ───────────────
+  // URGENT reste le niveau applicable aux flux TP et RD (spécification TP §4).
+  // Le POST applique le MÊME garde-fou que le PATCH : seuls les rôles
+  // ROLES_CHANGEMENT_PRIORITE peuvent poser une priorité non NORMALE
+  // (vérification côté serveur, refus 403 sinon — jamais contournée).
+  priorite: z.enum(['NORMALE', 'URGENTE']).optional(),
+  motifPriorite: texteOptionnel(1000),
 });
 
 export type DossierCreateInput = z.infer<typeof dossierCreateSchema>;

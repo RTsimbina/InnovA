@@ -27,7 +27,17 @@ export type FacturesDb = Pick<
 export interface FactureIndividuelle {
   numeroFacture: string;
   montant: number;
+  // Refonte TP/RD (2026-12) : date propre de chaque facture (si disponible à
+  // la réception). NULLable — les réceptions historiques n'en portent pas.
+  // Accepte Date (sortie du schéma Zod) comme chaîne ISO (payloads directs).
+  dateFacture?: Date | string | null;
   commentaire?: string | null;
+}
+
+/** Alerte NON bloquante (doublon potentiel, incohérence souple) renvoyée à l'appelant. */
+export interface AlerteSaisie {
+  type: 'warning' | 'info';
+  message: string;
 }
 
 interface ControlesTpOptions {
@@ -158,4 +168,105 @@ export async function verifierAffiliationPatient(
     return 'Le patient sélectionné n\u2019est pas rattaché au souscripteur (société) du dossier.';
   }
   return null;
+}
+
+// ─── Refonte TP/RD (2026-12) — détection NON bloquante de doublons ──────────
+// Spécification §7 : « Détecter les références et montants potentiellement
+// dupliqués sans bloquer automatiquement les cas légitimes » — les contrôles
+// existants bloquants (unicité facture/prestataire, numéro de demande) sont
+// PRÉSERVÉS ; les fonctions ci-dessous produisent uniquement des ALERTES
+// affichées à l'agent (et journalisables), jamais un refus de création.
+
+interface DoublonsTpOptions {
+  factures: FactureIndividuelle[];
+  prestataireId?: string | null;
+}
+
+/** Doublons potentiels TP — montants identiques entre factures de la saisie, référence existant chez un AUTRE prestataire. */
+export async function detecterDoublonsPotentielsTp(
+  db: FacturesDb,
+  { factures, prestataireId }: DoublonsTpOptions
+): Promise<AlerteSaisie[]> {
+  const alertes: AlerteSaisie[] = [];
+
+  // Montants identiques au sein de la même saisie : souvent un copier-coller
+  // ou une erreur de ligne — signaler sans bloquer (des montants réellement
+  // identiques sont possibles entre deux factures).
+  const parMontant = new Map<string, string[]>();
+  for (const facture of factures) {
+    const cle = facture.montant.toFixed(2);
+    parMontant.set(cle, [...(parMontant.get(cle) ?? []), facture.numeroFacture.trim()]);
+  }
+  for (const [montant, numeros] of parMontant) {
+    if (numeros.length > 1) {
+      alertes.push({
+        type: 'warning',
+        message: `Montant identique (${montant} Ar) sur plusieurs factures : ${numeros.join(', ')} — vérifier qu'il ne s'agit pas d'une erreur de saisie.`,
+      });
+    }
+  }
+
+  // Référence de facture déjà réglée pour un AUTRE prestataire : le contrôle
+  // bloquant existant est limité au même prestataire (règle historique) — ici
+  // simple vigilance, la même référence peut légitimement exister ailleurs.
+  if (prestataireId) {
+    const numeros = factures.map((f) => f.numeroFacture.trim());
+    const existantAilleur = await db.factureDossier.findFirst({
+      where: {
+        numeroFacture: { in: numeros },
+        dossier: { prestataireId: { not: prestataireId }, categorieDossier: 'REGLEMENT_PRESTATAIRE' },
+      },
+      select: { numeroFacture: true, dossier: { select: { numeroDossier: true, prestataire: { select: { nom: true } } } } },
+    });
+    if (existantAilleur) {
+      alertes.push({
+        type: 'info',
+        message: `La référence « ${existantAilleur.numeroFacture} » existe déjà dans le dossier ${existantAilleur.dossier.numeroDossier} (prestataire « ${existantAilleur.dossier.prestataire?.nom ?? 'inconnu'} ») — vérifier qu'il s'agit de factures distinctes.`,
+      });
+    }
+  }
+
+  return alertes;
+}
+
+interface DoublonsRdOptions {
+  assureId?: string | null;
+  dateSoins?: Date | null;
+  montantReclame: number;
+}
+
+/** Doublons potentiels RD — même bénéficiaire + même date de soins + même montant : signe classique d'une resoumission. */
+export async function detecterDoublonsPotentielsRd(
+  db: FacturesDb,
+  { assureId, dateSoins, montantReclame }: DoublonsRdOptions
+): Promise<AlerteSaisie[]> {
+  // Sans bénéficiaire rattaché au référentiel, aucune corrélation fiable :
+  // ne pas alerter sur une correspondance approximative de nom.
+  if (!assureId || !dateSoins) return [];
+
+  const debutJour = new Date(dateSoins);
+  debutJour.setHours(0, 0, 0, 0);
+  const finJour = new Date(dateSoins);
+  finJour.setHours(23, 59, 59, 999);
+
+  const similaires = await db.dossier.findMany({
+    where: {
+      assureId,
+      montantReclame,
+      dateSoins: { gte: debutJour, lte: finJour },
+      statut: { notIn: ['REJETE', 'ANNULE'] },
+    },
+    select: { numeroDossier: true, statut: true },
+    take: 3,
+    orderBy: { createdAt: 'desc' },
+  });
+
+  if (similaires.length === 0) return [];
+  const numeros = similaires.map((d) => d.numeroDossier).join(', ');
+  return [
+    {
+      type: 'warning',
+      message: `Dossier(s) déjà enregistré(s) pour ce bénéficiaire avec la même date de soins et le même montant : ${numeros} — vérifier qu'il ne s'agit pas d'une resoumission.`,
+    },
+  ];
 }

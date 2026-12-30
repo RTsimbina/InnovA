@@ -17,9 +17,11 @@ import { calculerRemboursement } from "@/lib/services/calcul-remboursement";
 import { parseJsonBody } from "@/lib/validation/parse";
 import { dossierCreateSchema } from "@/lib/validation";
 import {
-  genererNumeroDossier,
+  genererNumeroDossierEtSequence,
   avecRetryNumeroDossier,
 } from "@/lib/numero-dossier";
+import { genererNumeroReferenceFlux } from "@/lib/numero-references";
+import { ROLES_CHANGEMENT_PRIORITE } from "@/lib/statuts";
 import { plageDepuisParams, filtreDateChamp } from "@/lib/periodes";
 import { whereFichierEspaceTravail, type FichierEspace } from "@/lib/espace-travail";
 import { masquerDossierPourRole } from "@/lib/services/serialisation-dossier";
@@ -27,6 +29,9 @@ import {
   verifierFacturesTp,
   verifierAffiliationPatient,
   verifierNumeroDemande,
+  detecterDoublonsPotentielsTp,
+  detecterDoublonsPotentielsRd,
+  type AlerteSaisie,
   sommeFactures,
 } from "@/lib/services/creation-factures";
 import {
@@ -100,7 +105,7 @@ export async function GET(request: NextRequest) {
       where.gestionnaireComptaId = { not: null };
     }
 
-    // ─── Workflow REÇU 2026-12 — filtres du circuit ──────────────────────────
+    // ─── Workflow REÇU 2026-12 — filtres du circuit ──────────────────────
     // Plage de dates de réception explicite (complète la période globale),
     // assigné technique (compte Utilisateur), file à assigner (VALIDE sans
     // collaborateur), fourchettes de montants.
@@ -291,6 +296,8 @@ export async function POST(request: NextRequest) {
       factures,
       nombrePiecesDeclare,
       numeroDemande,
+      priorite,
+      motifPriorite,
     } = parsed.data;
     // numeroDossier du client volontairement ignoré : généré côté serveur
     // (voir numéro-dossier.ts — avant : total+1 calculé sur la liste du
@@ -309,17 +316,15 @@ export async function POST(request: NextRequest) {
 
     // ─── Cartographie TP/RD — champs de référence exigés à la saisie manuelle
     // Les réceptions manuelles portent toujours la référence principale de
-    // leur flux (TP : numéro TP + prestataire du référentiel + factures
-    // individuelles ; RD : numéro de demande). Les imports Excel historiques
-    // (source EXCEL) ne portent pas ces références et restent acceptés.
+    // leur flux. Refonte 2026-12 : la référence est DÉSORMAIS GÉNÉRÉE CÔTÉ
+    // SERVEUR quand le formulaire de réception ne la saisit plus
+    // (src/lib/numero-references.ts — TP-<année>-NNNNNN / RD-<année>-NNNNNN,
+    // miroir de la séquence DOS) ; une valeur fournie (imports, compatibilité)
+    // reste acceptée et contrôlée en unicité. Les contrôles bloquants
+    // historiques sont PRÉSERVÉS : prestataire du référentiel + ≥ 1 facture
+    // individuelle pour le flux TP.
     if (source === 'MANUEL') {
       if (categorieDossier === 'REGLEMENT_PRESTATAIRE') {
-        if (!numeroTP?.trim()) {
-          return NextResponse.json(
-            { erreur: 'Le numéro TP (référence principale) est obligatoire pour un règlement prestataire (TP).' },
-            { status: 422 }
-          );
-        }
         if (!prestataireId) {
           return NextResponse.json(
             { erreur: 'Le prestataire est obligatoire pour un règlement prestataire (TP) : il doit exister dans le référentiel.' },
@@ -332,15 +337,40 @@ export async function POST(request: NextRequest) {
             { status: 422 }
           );
         }
-      } else if (categorieDossier === 'REMBOURSEMENT_ASSURE' && !numeroDemande?.trim()) {
-        return NextResponse.json(
-          { erreur: 'Le numéro de demande (référence principale) est obligatoire pour un remboursement assuré (RD).' },
-          { status: 422 }
-        );
       }
     }
 
-    // ─── Vérification du plafond annuel ────────────────────────────────────
+    // ─── Cartographie TP/RD — cohérence des dates (spécification §7) ────────
+    // La date des soins doit être passée ou présente (une prestation future
+    // est une erreur de saisie) et ne peut pas être POSTÉRIEURE à la
+    // réception : les soins précèdent toujours le dépôt du dossier. Garde
+    // serveur en doublon du contrôle client (tolérance 24 h même logique).
+    if (dateSoins && dateSoins.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+      return NextResponse.json(
+        { erreur: 'La date des soins ne peut pas être dans le futur.' },
+        { status: 422 }
+      );
+    }
+    if (dateSoins && dateSoins.getTime() > dateReception.getTime() + 24 * 60 * 60 * 1000) {
+      return NextResponse.json(
+        { erreur: 'La date des soins ne peut pas être postérieure à la date de réception (RD : date de demande).' },
+        { status: 422 }
+      );
+    }
+
+    // ─── Refonte TP/RD — priorité posée à la réception (garde de rôle) ──────
+    // Même règle que le PATCH : seul ROLES_CHANGEMENT_PRIORITE peut poser une
+    // priorité non NORMALE. La valeur par défaut reste NORMALE (schéma) —
+    // le refus est motivé et ne casse pas les réceptions historiques.
+    const userRoleDemandeur = request.headers.get('x-user-role') || '';
+    if (priorite && priorite !== 'NORMALE' && !ROLES_CHANGEMENT_PRIORITE.includes(userRoleDemandeur)) {
+      return NextResponse.json(
+        { erreur: `Le rôle '${userRoleDemandeur}' n'est pas autorisé à poser la priorité d'un dossier à la réception.` },
+        { status: 403 }
+      );
+    }
+
+    // ─── Vérification du plafond annuel ────────────────────────────────
     // Si un assureId est fourni, vérifier que le plafond n'est pas atteint.
     // Ce contrôle est le même que simuler-acte, appliqué automatiquement.
     let plafondResult: PlafondCheckResult | null = null;
@@ -437,10 +467,42 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // ─── Historique initial ────────────────────────────────────────────────
+    // ─── Refonte TP/RD — détection NON bloquante de doublons potentiels ─────
+    // Spécification §7 : « sans bloquer automatiquement les cas légitimes » —
+    // les alertes sont renvoyées dans la réponse 201 et affichées à l'agent.
+    const alertesSaisie: AlerteSaisie[] = [];
+    if (facturesTp.length > 0) {
+      alertesSaisie.push(
+        ...(await detecterDoublonsPotentielsTp(db, {
+          factures: facturesTp,
+          prestataireId: prestataireId ?? null,
+        }))
+      );
+    }
+    if (categorieDossier !== 'REGLEMENT_PRESTATAIRE') {
+      alertesSaisie.push(
+        ...(await detecterDoublonsPotentielsRd(db, {
+          assureId: assureId ?? null,
+          dateSoins: dateSoins ?? null,
+          montantReclame,
+        }))
+      );
+    }
+
+    // ─── Historique initial ────────────────────────────────────────────
     const historiqueEntries: Record<string, unknown>[] = [
       { date: new Date().toISOString(), statut: "RECU", commentaire: "Dossier créé manuellement" },
     ];
+
+    // Refonte TP/RD — priorité posée à la réception : même historisation que
+    // le PATCH (« Priorité URGENTE posée — motif : … »).
+    if (priorite && priorite !== 'NORMALE') {
+      historiqueEntries.push({
+        date: new Date().toISOString(),
+        statut: "RECU",
+        commentaire: `Priorité ${priorite} posée à la réception${motifPriorite ? ` — motif : ${motifPriorite}` : ''} par ${userRoleDemandeur || 'rôle inconnu'}`,
+      });
+    }
 
     // Ajouter les alertes de plafond dans l'historique
     if (plafondResult && plafondResult.alertes.length > 0) {
@@ -582,7 +644,24 @@ export async function POST(request: NextRequest) {
         }
 
         // ─── Numéro de dossier : GÉNÉRÉ CÔTÉ SERVEUR, dans la transaction ──
-        const numeroDossier = await genererNumeroDossier(tx, annee, decalage);
+        // Refonte TP/RD : la séquence DOS sert de socle à la référence du
+        // flux (genererNumeroReferenceFlux — TP-/RD-<année>-NNNNNN en miroir)
+        // : même arbitrage par contrainte UNIQUE, aucune nouvelle migration.
+        const { numero: numeroDossier, sequence: sequenceDossier } =
+          await genererNumeroDossierEtSequence(tx, annee, decalage);
+        // Référence principale du flux : générée si absente (réception
+        // manuelle du formulaire refondu) ; la valeur fournie (imports,
+        // compatibilité) est conservée telle quelle.
+        const numeroTPFinal =
+          numeroTP?.trim() ||
+          (source === 'MANUEL' && categorieDossier === 'REGLEMENT_PRESTATAIRE'
+            ? await genererNumeroReferenceFlux(tx, 'TP', annee, sequenceDossier)
+            : null);
+        const numeroDemandeFinal =
+          numeroDemande?.trim() ||
+          (source === 'MANUEL' && categorieDossier === 'REMBOURSEMENT_ASSURE'
+            ? await genererNumeroReferenceFlux(tx, 'RD', annee, sequenceDossier)
+            : null);
 
         const dossierCree = await tx.dossier.create({
       data: {
@@ -609,7 +688,7 @@ export async function POST(request: NextRequest) {
         moyenPaiement: moyenPaiement ?? null,
         observations: observations ?? null,
         // ─── Saisie manuelle Règlement — données facture prestataire ────────
-        numeroTP: numeroTP ?? null,
+        numeroTP: numeroTPFinal,
         // Compatibilité des affichages/imports existants : quand les factures
         // individuelles structurées sont fournies, dériver les anciens champs
         // (1ère facture + nombre) — la source de vérité est la table
@@ -618,9 +697,12 @@ export async function POST(request: NextRequest) {
         nombreFactures: facturesTp.length > 0 ? facturesTp.length : (nombreFactures ?? null),
         // Cartographie RD : nombre de pièces déclarées par l'assuré.
         nombrePiecesDeclare: nombrePiecesDeclare ?? null,
-        // Cartographie RD : référence principale de la demande de l'assuré —
-        // les pièces justificatives sont regroupées sous ce numéro.
-        numeroDemande: numeroDemande ?? null,
+        // Cartographie RD : référence principale du flux — générée à la
+        // réception manuelle (RD-<année>-NNNNNN), conservée sinon.
+        numeroDemande: numeroDemandeFinal,
+        // Refonte TP/RD — priorité posée à la réception (garde de rôle plus haut).
+        priorite: priorite ?? undefined,
+        motifPriorite: motifPriorite ?? null,
         statut: "RECU",
         source,
         montantValide: finalMontantValide,
@@ -645,6 +727,8 @@ export async function POST(request: NextRequest) {
             dossierId: dossierCree.id,
             numeroFacture: facture.numeroFacture.trim(),
             montant: facture.montant,
+            // Refonte TP/RD : date propre de la facture (si disponible).
+            dateFacture: facture.dateFacture ? new Date(facture.dateFacture) : null,
             statut: 'EN_ATTENTE',
             commentaire: facture.commentaire ?? null,
           })),
@@ -688,6 +772,11 @@ export async function POST(request: NextRequest) {
     const response: Record<string, unknown> = { ...dossier } as Record<string, unknown>;
     if (plafondResult) {
       response.plafondCheck = plafondResult;
+    }
+    // Refonte TP/RD — alertes NON bloquantes (doublons potentiels) : le
+    // formulaire les affiche à l'agent après la création réussie.
+    if (alertesSaisie.length > 0) {
+      response.alertes = alertesSaisie;
     }
 
     // ─── Audit : création de dossier (operationId) ─────────────────────────

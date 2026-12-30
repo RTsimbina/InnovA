@@ -1,21 +1,25 @@
 // @vitest-environment jsdom
 /**
- * Tests du formulaire de réception — deux formulaires distincts TP/RD
- * (cartographie des informations saisies à la réception).
+ * Tests fonctionnels des formulaires refondus TP/RD (refonte 2026-12) —
+ * cartographie des cinq sections RD et des six sections TP.
  *
- * TP (Tiers payant / Règlement prestataire) : référence principale = numéro
- * TP (obligatoire), bénéficiaire du paiement DÉRIVÉ du prestataire sélectionné
- * (lecture seule) ; le numéro TP regroupe 1..N factures individuelles — chaque
- * facture garde son numéro et son montant ; le montant global du dossier est
- * la SOMME automatique, envoyée au serveur avec le tableau des factures.
+ * TP (Tiers payant / Règlement prestataire) :
+ *   société D'ABORD (filtre bénéficiaires), prestataire du référentiel
+ *   (bénéficiaire du paiement dérivé), facture unique OU multiples 1..N
+ *   regroupées sous un numéro TP GÉNÉRÉ CÔTÉ SERVEUR, montant global = somme
+ *   automatique, réception datée (date + heure), priorité NORMALE/URGENTE,
+ *   récapitulatif + confirmation avant création.
  *
- * RD (Remboursement assuré) : référence principale = numéro de demande
- * (obligatoire) sous lequel les pièces sont regroupées ; montant réclamé saisi
- * et nombre de pièces justificatives déclarées — pas de section factures TP.
+ * RD (Remboursement assuré) :
+ *   recherche du bénéficiaire (assurés principaux + ayants droit), NSS/
+ *   souscripteur/contrat récupérés en lecture seule, type RD prérempli non
+ *   modifiable (le choix TP/RD a disparu du corps du formulaire), numéro de
+ *   demande généré côté serveur, montant Ariary formaté, récapitulatif +
+ *   confirmation.
  */
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import DossierForm from './dossier-form';
 
@@ -39,20 +43,33 @@ function jsonOk(body: unknown) {
   return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
 }
 
-/** Router fetch : référentiels au montage + capture du POST de création. */
+/** Router fetch : référentiels au montage + recherches serveur + POST capturé. */
 function installerFetch() {
   const postDossier = vi.fn((_url: string, _init?: RequestInit) =>
-    Promise.resolve({ ok: true, status: 201, json: () => Promise.resolve({ id: 'd-new', numeroDossier: 'DOS-2026-099' }) })
+    Promise.resolve({
+      ok: true,
+      status: 201,
+      json: () =>
+        Promise.resolve({ id: 'd-new', numeroDossier: 'DOS-2026-099', numeroTP: 'TP-2026-000099', numeroDemande: 'RD-2026-000099' }),
+    })
   );
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     const u = String(url);
-    if (u.includes('/api/dossiers/societes')) return jsonOk([{ id: 'soc-1', nom: 'CNAPS' }]);
+    if (u.includes('/api/dossiers/societes')) return jsonOk([{ id: 'soc-1', nom: 'CNAPS', actif: true }]);
     if (u.includes('/api/dossiers/gestionnaires')) return jsonOk([{ id: 'g1', nom: 'Ravao', service: 'ACCUEIL' }]);
+    if (u.includes('/api/contrats')) {
+      return jsonOk([{ id: 'c1', societeId: 'soc-1', reference: 'CTR-2026-01', statut: 'ACTIF', dateDebut: '2026-01-01T00:00:00.000Z', dateFin: '2026-12-31T00:00:00.000Z' }]);
+    }
     if (u.includes('/api/assures')) {
-      return jsonOk({ assures: [{ id: 'a1', nom: 'Rakoto', prenom: 'Jean', nSS: 'SS-1', matricule: 'MAT-001', societeId: 'soc-1' }] });
+      return jsonOk({
+        assures: [
+          { id: 'a1', nom: 'Rakoto', prenom: 'Jean', nSS: 'SS-1', matricule: 'MAT-001', societeId: 'soc-1', typeBeneficiaire: 'ASSURE', actif: true },
+          { id: 'a2', nom: 'Rakoto', prenom: 'Lila', nSS: 'SS-2', matricule: 'MAT-002', societeId: 'soc-1', typeBeneficiaire: 'CONJOINT', assurePrincipalNom: 'Rakoto Jean', actif: true },
+        ],
+      });
     }
     if (u.includes('/api/prestataires')) {
-      return jsonOk({ prestataires: [{ id: 'p1', nom: 'Clinique A', type: 'CLINIQUE', actif: true }] });
+      return jsonOk({ prestataires: [{ id: 'p1', nom: 'Clinique A', type: 'CLINIQUE', actif: true, statut: 'CONVENTIONNE' }] });
     }
     if (u === '/api/dossiers' && init?.method === 'POST') return postDossier(url, init);
     // calcul barème debouncé et routes inconnues : sans réponse utile
@@ -62,230 +79,308 @@ function installerFetch() {
   return { fetchMock, postDossier };
 }
 
-/** Trouve le select natif qui propose l'option valeur (les Labels n'ont pas d'id). */
-function comboboxAvec(valeur: string): HTMLElement {
-  const sel = screen.getAllByRole('combobox').find((s) => s.querySelector(`option[value="${valeur}"]`));
-  if (!sel) throw new Error(`Select introuvable pour l'option ${valeur}`);
-  return sel;
+/** Sélectionne une option du combobox de recherche (liste ouverte). */
+async function choisirRecherche(user: ReturnType<typeof userEvent.setup>, champ: HTMLElement, texte: string, resultatAttendu: string) {
+  await user.click(champ);
+  await user.type(champ, texte);
+  // Le debounce serveur (300 ms) puis le rendu de la liste.
+  await screen.findByText(resultatAttendu, {}, { timeout: 2000 });
+  await user.click(screen.getByRole('button', { name: new RegExp(resultatAttendu.split(' — ')[0].replace(/[()]/g, '\\$&')) }));
 }
 
-/** Garde bloquante : le toast (sonner) n'est pas monté dans ces tests — on
-    vérifie qu'aucune requête de création n'a été émise. */
-async function attendreSansPost(postDossier: ReturnType<typeof vi.fn>) {
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(postDossier).not.toHaveBeenCalled();
-}
-
-// ─── TP ────────────────────────────────────────────────────────────────────
-// Cartographie TP : le bénéficiaire du règlement est DÉRIVÉ du prestataire
-// (champ en lecture seule) — il n'est jamais recopié à la main.
-const REMPLIR_TP = async (user: ReturnType<typeof userEvent.setup>) => {
-  await user.selectOptions(comboboxAvec('soc-1'), 'soc-1');
-  await user.selectOptions(comboboxAvec('CONSULTATION_SIMPLE'), 'CONSULTATION_SIMPLE');
-};
-
-// ─── RD ────────────────────────────────────────────────────────────────────
-// Cartographie RD : le bénéficiaire des soins (patient) reste saisi librement
-// (possiblement rattaché à un autre assuré que le souscripteur).
-const REMPLIR_RD = async (user: ReturnType<typeof userEvent.setup>) => {
-  await user.type(screen.getByPlaceholderText('Nom complet'), 'Rakoto Jean');
-  await user.selectOptions(comboboxAvec('a1'), 'a1');
-  await user.selectOptions(comboboxAvec('soc-1'), 'soc-1');
-  await user.selectOptions(comboboxAvec('CONSULTATION_SIMPLE'), 'CONSULTATION_SIMPLE');
-};
-
-describe('Formulaire de réception TP — factures individuelles regroupées sous le numéro TP', () => {
-  it('propose le tableau de factures et calcule le montant global = somme automatique', async () => {
+describe('Choix du flux — point d\u2019entrée commun', () => {
+  it('propose deux cartes TP/RD et ouvre le formulaire choisi', async () => {
     installerFetch();
     const user = userEvent.setup();
-    render(<DossierForm defaultCategorie="REGLEMENT_PRESTATAIRE" />);
+    render(<DossierForm />);
 
-    expect(await screen.findByText('Réception TP — Factures du prestataire')).toBeInTheDocument();
-    // Cartographie TP : le justificatif attendu est la facture du prestataire.
-    expect(await screen.findByText('Justificatif — Facture du prestataire')).toBeInTheDocument();
-    // Miroir de la spécification : titre « Formulaire de réception – TP »,
-    // objectif et contrôles affichés sous les champs.
-    expect(await screen.findByText('Formulaire de réception – TP (Tiers payant / Règlement prestataire)')).toBeInTheDocument();
-    expect(screen.getByText(/Objectif : enregistrer les factures transmises par un prestataire/)).toBeInTheDocument();
-    expect(screen.getByText(/Vérifier l\u2019existence du numéro TP/)).toBeInTheDocument();
-    expect(screen.getByText(/Vérifier l\u2019unicité de la facture pour le prestataire concerné/)).toBeInTheDocument();
+    expect(screen.getByText(/choisir le flux de réception/i)).toBeInTheDocument();
+    await user.click(screen.getByTestId('choix-flux-REMBOURSEMENT_ASSURE'));
+    expect(await screen.findByText(/Formulaire de réception – RD/)).toBeInTheDocument();
 
-    await REMPLIR_TP(user);
-    await user.selectOptions(comboboxAvec('p1'), 'p1');
-    // Bénéficiaire du paiement dérivé du prestataire (lecture seule).
-    const beneficiaire = screen.getByPlaceholderText('Nom complet') as HTMLInputElement;
-    expect(beneficiaire.value).toBe('Clinique A');
-    expect(beneficiaire.readOnly).toBe(true);
-    await user.type(screen.getByPlaceholderText('Référence du dossier de tiers payant'), 'TP-2026-001');
-
-    // Facture 1 : 150 000 Ar — le montant global suit automatiquement
-    await user.type(screen.getByLabelText('Numéro de la facture 1'), 'FAC-001');
-    await user.type(screen.getByLabelText('Montant de la facture 1'), '150000');
-    expect(screen.getByTestId('total-factures')).toHaveTextContent(/150\s000\sAr/);
-
-    // Facture 2 : 250 000 Ar — total 400 000 Ar (le montant global reste la somme)
-    await user.click(screen.getByRole('button', { name: 'Ajouter une facture' }));
-    await user.type(screen.getByLabelText('Numéro de la facture 2'), 'FAC-002');
-    await user.type(screen.getByLabelText('Montant de la facture 2'), '250000');
-    expect(screen.getByTestId('total-factures')).toHaveTextContent(/400\s000\sAr/);
-    expect(screen.getByDisplayValue('400000')).toHaveAttribute('readonly');
-  });
-
-  it('envoie le numéro TP, les factures individuelles et le bénéficiaire dérivé du prestataire', async () => {
-    const { postDossier } = installerFetch();
-    const user = userEvent.setup();
-    render(<DossierForm defaultCategorie="REGLEMENT_PRESTATAIRE" />);
-    await screen.findByText('Réception TP — Factures du prestataire');
-
-    await REMPLIR_TP(user);
-    await user.selectOptions(comboboxAvec('p1'), 'p1');
-    await user.type(screen.getByPlaceholderText('Référence du dossier de tiers payant'), 'TP-2026-001');
-    await user.type(screen.getByLabelText('Numéro de la facture 1'), 'FAC-001');
-    await user.type(screen.getByLabelText('Montant de la facture 1'), '150000');
-    await user.click(screen.getByRole('button', { name: 'Ajouter une facture' }));
-    await user.type(screen.getByLabelText('Numéro de la facture 2'), 'FAC-002');
-    await user.type(screen.getByLabelText('Montant de la facture 2'), '250000');
-
-    await user.click(screen.getByRole('button', { name: /Enregistrer le dossier/ }));
-    await waitFor(() => expect(postDossier).toHaveBeenCalledTimes(1));
-    const body = JSON.parse(String(postDossier.mock.calls[0]?.[1]?.body ?? '{}'));
-    expect(body.categorieDossier).toBe('REGLEMENT_PRESTATAIRE');
-    expect(body.numeroTP).toBe('TP-2026-001');
-    // Bénéficiaire du paiement = prestataire (dérivé de la sélection).
-    expect(body.beneficiaire).toBe('Clinique A');
-    expect(body.montantReclame).toBe(400000);
-    expect(body.factures).toEqual([
-      { numeroFacture: 'FAC-001', montant: 150000 },
-      { numeroFacture: 'FAC-002', montant: 250000 },
-    ]);
-    // Le numéro de demande est propre au flux RD — jamais envoyé en TP.
-    expect(body.numeroDemande).toBeUndefined();
-  });
-
-  it('refuse la soumission sans numéro TP (référence principale) sans appeler l\u2019API', async () => {
-    const { postDossier } = installerFetch();
-    const user = userEvent.setup();
-    render(<DossierForm defaultCategorie="REGLEMENT_PRESTATAIRE" />);
-    await screen.findByText('Réception TP — Factures du prestataire');
-
-    await REMPLIR_TP(user);
-    await user.selectOptions(comboboxAvec('p1'), 'p1');
-    await user.type(screen.getByLabelText('Numéro de la facture 1'), 'FAC-001');
-    await user.type(screen.getByLabelText('Montant de la facture 1'), '150000');
-    await user.click(screen.getByRole('button', { name: /Enregistrer le dossier/ }));
-
-    await attendreSansPost(postDossier);
-  });
-
-  it('refuse la soumission sans prestataire (contrôle du référentiel) sans appeler l\u2019API', async () => {
-    const { postDossier } = installerFetch();
-    const user = userEvent.setup();
-    render(<DossierForm defaultCategorie="REGLEMENT_PRESTATAIRE" />);
-    await screen.findByText('Réception TP — Factures du prestataire');
-
-    await REMPLIR_TP(user);
-    await user.type(screen.getByLabelText('Numéro de la facture 1'), 'FAC-001');
-    await user.type(screen.getByLabelText('Montant de la facture 1'), '150000');
-    await user.click(screen.getByRole('button', { name: /Enregistrer le dossier/ }));
-
-    // Sans prestataire, le bénéficiaire du règlement ne peut pas être dérivé :
-    // la garde bloque avant toute requête.
-    await attendreSansPost(postDossier);
+    // Retour au choix puis TP
+    await user.click(screen.getByRole('button', { name: 'Changer de flux' }));
+    await user.click(screen.getByTestId('choix-flux-REGLEMENT_PRESTATAIRE'));
+    expect(await screen.findByText(/Formulaire de réception – TP/)).toBeInTheDocument();
   });
 });
 
-describe('Formulaire de réception RD — remboursement direct de l\u2019assuré', () => {
-  it('n\u2019affiche pas la section factures TP et demande le numéro de demande + nombre de pièces', async () => {
-    installerFetch();
-    const user = userEvent.setup();
+describe('Formulaire RD — 5 sections (remboursement assuré)', () => {
+  const RENDRE_RD = () => {
+    const mocks = installerFetch();
     render(<DossierForm defaultCategorie="REMBOURSEMENT_ASSURE" />);
+    return mocks as unknown as { postDossier: ReturnType<typeof vi.fn> };
+  };
 
-    expect(await screen.findByText('Formulaire de réception – RD (Remboursement direct / Remboursement assuré)')).toBeInTheDocument();
-    // Miroir de la spécification : objectif et contrôles affichés.
-    expect(screen.getByText(/Objectif : enregistrer la demande de remboursement/)).toBeInTheDocument();
-    expect(screen.getByText(/Vérifier l\u2019unicité du numéro/)).toBeInTheDocument();
-    expect(screen.getByText(/Structure de gestion recommandée : une demande RD peut comporter plusieurs pièces/)).toBeInTheDocument();
-    expect(screen.queryByText('Réception TP — Factures du prestataire')).not.toBeInTheDocument();
-    // Cartographie RD : référence principale + pièces déclarées.
-    expect(screen.getByLabelText('Numéro de demande déclaré par l\'assuré')).toBeInTheDocument();
-    expect(screen.getByLabelText('Nombre de pièces justificatives déclarées')).toBeInTheDocument();
-    // Cartographie RD : titre des justificatifs adapté au flux.
-    expect(screen.getByText('Pièces justificatives de remboursement')).toBeInTheDocument();
-    expect(screen.queryByText('Justificatif — Facture du prestataire')).not.toBeInTheDocument();
+  it('affiche les 5 sections numérotées et le type RD prérempli non modifiable', async () => {
+    RENDRE_RD();
+    await screen.findByText(/Bénéficiaire et contrat/);
+    expect(screen.getByText('Informations sur les soins')).toBeInTheDocument();
+    expect(screen.getByText('Détails de la demande')).toBeInTheDocument();
+    expect(screen.getByText('Pièces justificatives')).toBeInTheDocument();
+    expect(screen.getByText('Observations et récapitulatif')).toBeInTheDocument();
+    // Cartographie RD : type de dossier prérempli, NON modifiable.
+    expect(screen.getByTestId('rd-flux-lecture')).toHaveTextContent('Remboursement Assuré (RD)');
+    expect(screen.queryByText(/Flux de réception \(TP ou RD\)/)).not.toBeInTheDocument();
+    // Le numéro de demande n'est plus saisi : générée à l'enregistrement.
+    expect(screen.getByTestId('rd-numero-demande-auto')).toHaveTextContent(/généré automatiquement/i);
+    // Aucun champ moyen de paiement à la réception (spec §8).
+    expect(screen.queryByText(/Moyen de paiement/)).not.toBeInTheDocument();
+    // Contrat et société : affichés après sélection.
+    expect(screen.getByText(/Contrat du souscripteur/)).toBeInTheDocument();
   });
 
-  it('envoie le numéro de demande, le montant réclamé et le nombre de pièces déclarées, sans factures', async () => {
-    const { postDossier } = installerFetch();
+  it('récupère automatiquement NSS et souscripteur (lecture seule) à la sélection du bénéficiaire', async () => {
+    RENDRE_RD();
     const user = userEvent.setup();
-    render(<DossierForm defaultCategorie="REMBOURSEMENT_ASSURE" />);
-    await screen.findByText('Formulaire de réception – RD (Remboursement direct / Remboursement assuré)');
+    const champ = await screen.findByTestId('rd-recherche-assure');
+    await choisirRecherche(user, champ, 'rakoto', 'Jean Rakoto');
 
-    await REMPLIR_RD(user);
-    await user.type(screen.getByLabelText('Numéro de demande déclaré par l\'assuré'), 'RD-2026-001');
-    await user.type(screen.getByPlaceholderText('0.00'), '250000');
-    await user.type(screen.getByLabelText('Nombre de pièces justificatives déclarées'), '3');
-    // Le matricule patient est dérivé de l'assuré sélectionné (RD)
-    expect(screen.getByText('MAT-001')).toBeInTheDocument();
+    // NSS dérivé en lecture seule ; souscripteur dérivé (badge auto).
+    const nss = screen.getByLabelText(/Numéro de sécurité sociale/) as HTMLInputElement;
+    expect(nss.value).toBe('SS-1');
+    expect(nss.readOnly).toBe(true);
+    expect(screen.getByTestId('rd-societe-lecture')).toHaveTextContent('CNAPS');
+    // Identification complète affichée.
+    expect(screen.getByTestId('rd-identification-assure')).toHaveTextContent('MAT-001');
+    // Le bénéficiaire est dérivé de la sélection.
+    const beneficiaire = screen.getByLabelText(/Bénéficiaire des soins/) as HTMLInputElement;
+    expect(beneficiaire.value).toBe('Jean Rakoto');
+  });
 
-    await user.click(screen.getByRole('button', { name: /Enregistrer le dossier/ }));
-    await waitFor(() => expect(postDossier).toHaveBeenCalledTimes(1));
+  it('envoie le POST complet (bénéficiaire rattaché) avec le montant formaté', async () => {
+    const { postDossier } = RENDRE_RD();
+    const user = userEvent.setup();
+    const champ = await screen.findByTestId('rd-recherche-assure');
+    await choisirRecherche(user, champ, 'rakoto', 'Jean Rakoto');
+
+    // Type de soins + montant formaté FR
+    await user.selectOptions(screen.getByLabelText(/Type de soins/), 'CONSULTATION_SIMPLE');
+    const montant = screen.getByTestId('rd-montant-input');
+    await user.type(montant, '150 000');
+    // Aperçu formaté en direct (le séparateur FR est une espace insécable étroite).
+    const apercu = await screen.findByText(/Valeur saisie/, { selector: 'p[aria-live="polite"]' });
+    expect(apercu.textContent).toMatch(/150\s*000\s*Ar/);
+
+    await user.click(screen.getByTestId('rd-enregistrer'));
+    // Confirmation avant création
+    await screen.findByText('Confirmer la création du dossier RD ?');
+    await user.click(screen.getByTestId('rd-confirmer'));
+
+    await waitFor(() => expect(postDossier).toHaveBeenCalledTimes(1), { timeout: 2000 });
     const body = JSON.parse(String(postDossier.mock.calls[0]?.[1]?.body ?? '{}'));
     expect(body.categorieDossier).toBe('REMBOURSEMENT_ASSURE');
-    // Référence principale du flux RD : le numéro de demande est envoyé.
-    expect(body.numeroDemande).toBe('RD-2026-001');
-    // Le bénéficiaire des soins (patient) reste la saisie libre.
-    expect(body.beneficiaire).toBe('Rakoto Jean');
-    expect(body.montantReclame).toBe(250000);
-    expect(body.nombrePiecesDeclare).toBe(3);
+    expect(body.beneficiaire).toBe('Jean Rakoto');
+    expect(body.assureId).toBe('a1');
+    expect(body.nSS).toBe('SS-1');
+    expect(body.societeId).toBe('soc-1');
+    expect(body.typeDossier).toBe('CONSULTATION_SIMPLE');
+    expect(body.montantReclame).toBe(150000);
+    // Aucun numéro de demande saisi : généré côté serveur.
+    expect(body.numeroDemande).toBeUndefined();
     expect(body.factures).toBeUndefined();
+    // Aucun moyen de paiement imposé à la réception.
+    expect(body.moyenPaiement).toBeUndefined();
+  });
+
+  it('bloque la soumission avec une erreur inline sous le champ fautif (sans POST)', async () => {
+    RENDRE_RD();
+    const user = userEvent.setup();
+    await screen.findByText(/Bénéficiaire et contrat/);
+
+    // Saisie incomplète : aucune garde ne passe (bénéficiaire libre sans société).
+    const beneficiaire = screen.getByLabelText(/Bénéficiaire des soins/);
+    await user.type(beneficiaire, 'Patient non rattaché');
+    const montant = screen.getByTestId('rd-montant-input');
+    await user.type(montant, '100');
+
+    await user.click(screen.getByTestId('rd-enregistrer'));
+
+    // Erreurs inline sous les champs concernés (rendu dans le champ ET dans
+    // le récapitulatif — « champs obligatoires à compléter ») : aucune
+    // requête envoyée, aucune boîte de confirmation ouverte.
+    await screen.findAllByText(/Le souscripteur \(société\) est obligatoire/);
+    expect(screen.getAllByText(/Le type de soins est obligatoire/).length).toBeGreaterThan(0);
+    // Le montant saisi (100) est VALIDE : aucune erreur ne le concerne.
+    expect(screen.queryByText(/Le montant réclamé/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Confirmer la création du dossier RD ?')).not.toBeInTheDocument();
+  });
+
+  it('signale des soins postérieurs à la demande (cohérence des dates)', async () => {
+    RENDRE_RD();
+    const user = userEvent.setup();
+    await screen.findByText(/Bénéficiaire et contrat/);
+
+    await user.type(screen.getByLabelText(/Bénéficiaire des soins/), 'Rakoto Jean');
+    await user.selectOptions(screen.getByLabelText(/^Souscripteur/), 'soc-1');
+    await user.selectOptions(screen.getByLabelText(/Type de soins/), 'CONSULTATION_SIMPLE');
+    await user.type(screen.getByTestId('rd-montant-input'), '150000');
+    // Soins DEMAIN : date demandée aujourd'hui → incohérence (date future).
+    const demain = new Date(Date.now() + 24 * 3600 * 1000).toISOString().split('T')[0];
+    const soins = screen.getByLabelText(/Date des soins/) as HTMLInputElement;
+    await user.type(soins, demain);
+
+    await user.click(screen.getByTestId('rd-enregistrer'));
+    await screen.findAllByText(/ne peut pas être dans le futur/);
+  });
+});
+
+describe('Formulaire TP — 6 sections (règlement prestataire)', () => {
+  const RENDRE_TP = () => {
+    const mocks = installerFetch();
+    render(<DossierForm defaultCategorie="REGLEMENT_PRESTATAIRE" />);
+    return mocks as unknown as { postDossier: ReturnType<typeof vi.fn> };
+  };
+
+  async function remplirSocieteEtPrestataire(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByText(/Société et bénéficiaire/);
+    await user.selectOptions(screen.getByTestId('tp-societe'), 'soc-1');
+    const champPrestataire = await screen.findByTestId('tp-recherche-prestataire');
+    await choisirRecherche(user, champPrestataire, 'clinique', 'Clinique A');
+    await user.selectOptions(screen.getByLabelText(/Type de soins/), 'CONSULTATION_SIMPLE');
+    await user.type(screen.getByLabelText(/Bénéficiaire\(s\) des soins/), 'Famille RAKOTO');
+  }
+
+  it('affiche les 6 sections, le type TP prérempli et le numéro TP généré (non saisi)', async () => {
+    RENDRE_TP();
+    await screen.findByText(/Société et bénéficiaire/);
+    expect(screen.getByText('Prestataire médical')).toBeInTheDocument();
+    expect(screen.getByText('Soins et facturation')).toBeInTheDocument();
+    expect(screen.getByText('Réception et priorité')).toBeInTheDocument();
+    expect(screen.getByText('Pièces justificatives')).toBeInTheDocument();
+    expect(screen.getByText('Observations et récapitulatif')).toBeInTheDocument();
+    // Cartographie TP : type prérempli NON modifiable, numéro TP généré.
+    expect(screen.getByTestId('tp-flux-lecture')).toHaveTextContent('Règlement Prestataire (TP)');
+    expect(screen.getByTestId('tp-numero-tp-auto')).toHaveTextContent(/généré automatiquement/i);
+    // Réception datée : date ET heure (datetime-local).
+    expect(screen.getByLabelText(/Date et heure de réception/)).toHaveAttribute('type', 'datetime-local');
+    // Priorité proposée avec URGENT conservé.
+    expect(screen.getByTestId('tp-priorite')).toHaveTextContent('Urgente');
+    // Aucun champ moyen de paiement à la réception (spec §8).
+    expect(screen.queryByText(/Moyen de paiement/)).not.toBeInTheDocument();
+  });
+
+  it('dérive le bénéficiaire du paiement du prestataire sélectionné (une seule notion)', async () => {
+    RENDRE_TP();
+    const user = userEvent.setup();
+    await remplirSocieteEtPrestataire(user);
+
+    const infos = await screen.findByTestId('tp-prestataire-infos');
+    expect(infos).toHaveTextContent('Clinique A');
+    expect(infos).toHaveTextContent('CONVENTIONNE');
+    expect(infos).toHaveTextContent(/Bénéficiaire du paiement : Clinique A/);
+    // Aucun champ redondant « bénéficiaire du paiement » séparé : une seule notion.
+    expect(screen.queryByLabelText(/Bénéficiaire du paiement/)).not.toBeInTheDocument();
+  });
+
+  it('bascule facture unique / multiples et calcule le montant global = somme automatique', async () => {
+    RENDRE_TP();
+    const user = userEvent.setup();
+    await remplirSocieteEtPrestataire(user);
+
+    // Mode UNIQUE : une seule ligne.
+    expect(screen.getAllByLabelText(/Numéro de la facture/)).toHaveLength(1);
+    await user.click(screen.getByTestId('tp-mode-multiple'));
+    await user.click(screen.getByTestId('tp-ajouter-facture'));
+    expect(screen.getAllByLabelText(/Numéro de la facture/)).toHaveLength(2);
+
+    await user.type(screen.getByLabelText('Numéro de la facture 1'), 'FAC-001');
+    await user.type(screen.getByLabelText('Montant de la facture 1'), '150 000');
+    await user.type(screen.getByLabelText('Numéro de la facture 2'), 'FAC-002');
+    await user.type(screen.getByLabelText('Montant de la facture 2'), '250 000');
+
+    // Le séparateur de milliers FR (espace insécable étroite) est normalisé
+    // par toHaveTextContent — assertion par motif sur le textContent brut.
+    expect(screen.getByTestId('total-factures').textContent).toMatch(/400\s*000\s*Ar/);
+    // Retour en mode unique : une seule ligne conservée.
+    await user.click(screen.getByTestId('tp-mode-unique'));
+    expect(screen.getAllByLabelText(/Numéro de la facture/)).toHaveLength(1);
+  });
+
+  it('envoie les factures individuelles (avec dates propres), la priorité et NE saisit PAS le numéro TP', async () => {
+    const { postDossier } = RENDRE_TP();
+    const user = userEvent.setup();
+    await remplirSocieteEtPrestataire(user);
+
+    await user.type(screen.getByLabelText('Numéro de la facture 1'), 'FAC-001');
+    await user.type(screen.getByLabelText('Date de la facture 1'), '2026-12-28');
+    await user.type(screen.getByLabelText('Montant de la facture 1'), '150 000');
+    await user.click(screen.getByTestId('tp-ajouter-facture'));
+    await user.type(screen.getByLabelText('Numéro de la facture 2'), 'FAC-002');
+    await user.type(screen.getByLabelText('Montant de la facture 2'), '250 000');
+
+    await user.click(screen.getByTestId('tp-enregistrer'));
+    await screen.findByText('Confirmer la création du dossier TP ?');
+    await user.click(screen.getByTestId('tp-confirmer'));
+
+    await waitFor(() => expect(postDossier).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    const body = JSON.parse(String(postDossier.mock.calls[0]?.[1]?.body ?? '{}'));
+    expect(body.categorieDossier).toBe('REGLEMENT_PRESTATAIRE');
+    // Le numéro TP n'est JAMAIS envoyé par le formulaire refondu (généré serveur).
     expect(body.numeroTP).toBeUndefined();
+    expect(body.montantReclame).toBe(400000);
+    expect(body.factures).toEqual([
+      { numeroFacture: 'FAC-001', montant: 150000, dateFacture: '2026-12-28' },
+      { numeroFacture: 'FAC-002', montant: 250000 },
+    ]);
+    expect(body.beneficiaire).toBe('Famille RAKOTO');
+    expect(body.priorite).toBe('NORMALE');
+    expect(body.motifPriorite).toBeUndefined();
+    expect(body.prestataireId).toBe('p1');
+    expect(body.societeId).toBe('soc-1');
+    // Date de réception horodatée envoyée telle quelle (datetime-local).
+    expect(body.dateReception).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
   });
 
-  it('refuse la soumission sans numéro de demande (référence principale) sans appeler l\u2019API', async () => {
-    const { postDossier } = installerFetch();
+  it('exige un motif pour la priorité URGENTE (garde client, serveur en doublon)', async () => {
+    const { postDossier } = RENDRE_TP();
     const user = userEvent.setup();
-    render(<DossierForm defaultCategorie="REMBOURSEMENT_ASSURE" />);
-    await screen.findByText('Formulaire de réception – RD (Remboursement direct / Remboursement assuré)');
+    await remplirSocieteEtPrestataire(user);
+    await user.type(screen.getByLabelText('Numéro de la facture 1'), 'FAC-001');
+    await user.type(screen.getByLabelText('Montant de la facture 1'), '150 000');
 
-    await REMPLIR_RD(user);
-    await user.type(screen.getByPlaceholderText('0.00'), '250000');
-    await user.type(screen.getByLabelText('Nombre de pièces justificatives déclarées'), '3');
-    await user.click(screen.getByRole('button', { name: /Enregistrer le dossier/ }));
+    await user.selectOptions(screen.getByTestId('tp-priorite'), 'URGENTE');
+    const champMotif = screen.getByLabelText(/Motif de la priorité URGENTE/);
+    expect(champMotif).toBeInTheDocument();
 
-    await attendreSansPost(postDossier);
+    // URGENTE sans motif → bloqué avec erreur inline (champ + récapitulatif).
+    await user.click(screen.getByTestId('tp-enregistrer'));
+    await screen.findAllByText(/Un motif est requis pour une priorité URGENTE/);
+    expect(screen.getAllByText(/Un motif est requis pour une priorité URGENTE/).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Confirmer la création du dossier TP ?')).not.toBeInTheDocument();
+
+    // Avec motif → le POST porte priorite + motifPriorite.
+    await user.type(champMotif, 'Intervention chirurgicale immédiate');
+    await user.click(screen.getByTestId('tp-enregistrer'));
+    await screen.findByText('Confirmer la création du dossier TP ?');
+    await user.click(screen.getByTestId('tp-confirmer'));
+    await waitFor(() => expect(postDossier).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    const body = JSON.parse(String(postDossier.mock.calls[0]?.[1]?.body ?? '{}'));
+    expect(body.priorite).toBe('URGENTE');
+    expect(body.motifPriorite).toBe('Intervention chirurgicale immédiate');
   });
 
-  it('affiche le champ Date de demande borné à aujourd\u2019hui (validité de la date)', async () => {
-    installerFetch();
-    render(<DossierForm defaultCategorie="REMBOURSEMENT_ASSURE" />);
-    await screen.findByText('Formulaire de réception – RD (Remboursement direct / Remboursement assuré)');
-
-    const champ = screen.getByLabelText('Date de dépôt de la demande de remboursement') as HTMLInputElement;
-    expect(champ).toBeInTheDocument();
-    expect(champ.type).toBe('date');
-    // Cartographie RD : la date de demande est préremplie au jour courant et
-    // le sélecteur borne la saisie — pas de date future.
-    expect(champ.value).toBe(new Date().toISOString().split('T')[0]);
-    expect(champ.max).toBe(new Date().toISOString().split('T')[0]);
-  });
-
-  it('refuse la soumission avec une date de demande dans le futur sans appeler l\u2019API', async () => {
-    const { postDossier } = installerFetch();
+  it('bloque la soumission sans prestataire du référentiel et signale les numéros de facture dupliqués', async () => {
+    RENDRE_TP();
     const user = userEvent.setup();
-    render(<DossierForm defaultCategorie="REMBOURSEMENT_ASSURE" />);
-    await screen.findByText('Formulaire de réception – RD (Remboursement direct / Remboursement assuré)');
+    await screen.findByText(/Société et bénéficiaire/);
+    await user.selectOptions(screen.getByTestId('tp-societe'), 'soc-1');
+    await user.selectOptions(screen.getByLabelText(/Type de soins/), 'CONSULTATION_SIMPLE');
+    await user.type(screen.getByLabelText(/Bénéficiaire\(s\) des soins/), 'Famille RAKOTO');
 
-    await REMPLIR_RD(user);
-    await user.type(screen.getByLabelText('Numéro de demande déclaré par l\'assuré'), 'RD-2026-001');
-    await user.type(screen.getByPlaceholderText('0.00'), '250000');
-    // Erreur de saisie typique : date de demande dans le futur (garde du
-    // hook, en doublon du contrôle serveur).
-    const futur = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString().split('T')[0];
-    fireEvent.change(screen.getByLabelText('Date de dépôt de la demande de remboursement'), {
-      target: { value: futur },
-    });
-    await user.click(screen.getByRole('button', { name: /Enregistrer le dossier/ }));
+    await user.click(screen.getByTestId('tp-enregistrer'));
+    await screen.findAllByText(/Le prestataire est obligatoire/);
+    expect(screen.getAllByText(/Le prestataire est obligatoire/).length).toBeGreaterThan(0);
 
-    await attendreSansPost(postDossier);
+    // Numéros de facture identiques dans la saisie → erreur inline.
+    await user.click(screen.getByTestId('tp-mode-multiple'));
+    await user.click(screen.getByTestId('tp-ajouter-facture'));
+    await user.type(screen.getByLabelText('Numéro de la facture 1'), 'FAC-001');
+    await user.type(screen.getByLabelText('Numéro de la facture 2'), 'FAC-001');
+    await user.type(screen.getByLabelText('Montant de la facture 1'), '100');
+    await user.type(screen.getByLabelText('Montant de la facture 2'), '200');
+    await user.click(screen.getByTestId('tp-enregistrer'));
+    await screen.findAllByText(/Numéro « FAC-001 » déjà utilisé/);
+    expect(screen.getAllByText(/Numéro « FAC-001 » déjà utilisé/).length).toBeGreaterThan(0);
   });
 });

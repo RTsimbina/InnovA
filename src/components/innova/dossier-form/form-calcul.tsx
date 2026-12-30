@@ -9,8 +9,8 @@
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Loader2, Calculator, AlertTriangle, Sparkles } from 'lucide-react';
-import { formatAr } from './types';
-import type { CalculResult } from './types';
+import { formatMontantAr } from '@/lib/format-montant';
+import type { CalculResult } from './form-calcul-types';
 
 interface FormCalculProps {
   calculResult: CalculResult | null;
@@ -58,7 +58,7 @@ export default function FormCalcul({ calculResult, calculLoading }: FormCalculPr
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-brand-700 dark:text-brand-300/80">
           <span><span className="font-medium text-brand-800 dark:text-brand-300">Barème :</span> {calculResult.bareme?.prestation ?? '—'}{calculResult.bareme?.version ? ` (v${calculResult.bareme.version})` : ''}</span>
           <span><span className="font-medium text-brand-800 dark:text-brand-300">Taux de couverture :</span> {calculResult.bareme?.tauxCouverture ?? '—'}%</span>
-          <span><span className="font-medium text-brand-800 dark:text-brand-300">Plafond :</span> {formatAr(calculResult.bareme?.plafond)}</span>
+          <span><span className="font-medium text-brand-800 dark:text-brand-300">Plafond :</span> {formatMontantAr(calculResult.bareme?.plafond)}</span>
         </div>
 
         {/* Plafond annuel : consommation et reliquat */}
@@ -78,12 +78,12 @@ export default function FormCalcul({ calculResult, calculLoading }: FormCalculPr
               <div className="text-center">
                 <p className="text-muted-foreground">Consommé</p>
                 <p className={`font-bold ${calculResult.plafondAnnuel.autorise ? 'text-info-700 dark:text-info-300' : 'text-red-700 dark:text-red-300'}`}>
-                  {formatAr(calculResult.plafondAnnuel.details.consommeActe!)}
+                  {formatMontantAr(calculResult.plafondAnnuel.details.consommeActe!)}
                 </p>
               </div>
               <div className="text-center">
                 <p className="text-muted-foreground">Plafond acte</p>
-                <p className="font-bold text-foreground">{formatAr(calculResult.plafondAnnuel.details.plafondActe!)}</p>
+                <p className="font-bold text-foreground">{formatMontantAr(calculResult.plafondAnnuel.details.plafondActe!)}</p>
               </div>
               <div className="text-center">
                 <p className="text-muted-foreground">Reliquat</p>
@@ -91,7 +91,7 @@ export default function FormCalcul({ calculResult, calculLoading }: FormCalculPr
                   (calculResult.plafondAnnuel.details.reliquatActe ?? 0) > 0
                     ? 'text-brand-700 dark:text-brand-300'
                     : 'text-red-700 dark:text-red-300'
-                }`}>{formatAr(calculResult.plafondAnnuel.details.reliquatActe!)}</p>
+                }`}>{formatMontantAr(calculResult.plafondAnnuel.details.reliquatActe!)}</p>
               </div>
             </div>
             {/* Jauge de consommation (division protégée par ratioActe) */}
@@ -132,11 +132,11 @@ export default function FormCalcul({ calculResult, calculLoading }: FormCalculPr
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-lg bg-brand-100/70 border border-brand-200 dark:border-brand-800/60 p-3 text-center">
             <p className="text-xs font-medium text-brand-700 dark:text-brand-300 mb-1">Montant remboursé</p>
-            <p className="text-lg font-bold text-brand-700 dark:text-brand-300">{formatAr(calculResult.calcul.montantRembourse)}</p>
+            <p className="text-lg font-bold text-brand-700 dark:text-brand-300">{formatMontantAr(calculResult.calcul.montantRembourse)}</p>
           </div>
           <div className="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 p-3 text-center">
             <p className="text-xs font-medium text-amber-700 dark:text-amber-300 mb-1">Ticket modérateur</p>
-            <p className="text-lg font-bold text-amber-700 dark:text-amber-300">{formatAr(calculResult.calcul.ticketModerateur)}</p>
+            <p className="text-lg font-bold text-amber-700 dark:text-amber-300">{formatMontantAr(calculResult.calcul.ticketModerateur)}</p>
           </div>
         </div>
 
