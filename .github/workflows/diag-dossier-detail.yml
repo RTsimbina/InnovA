@@ -1,0 +1,52 @@
+# ─── Diagnostic détail dossier (production, READ-ONLY) ───────────────────────
+# Reproduit la requête du GET /api/dossiers/{id}/detail contre la base de
+# production et nomme l'exception exacte (table/colonne manquante, droits,
+# drift de schéma…). Né de l'incident du 30/12/2026 : le détail renvoyait 500
+# sur TOUS les dossiers (migration 20261229120000 non appliquée alors que le
+# code la référençait) et le toast « Dossier introuvable » masquait la panne.
+#
+# Garanties (scripts/diag-detail-prod.mjs) :
+#   - aucune écriture (SELECT + information_schema uniquement) ;
+#   - aucun secret affiché (DATABASE_URL masqué) ;
+#   - aucune donnée métier affichée (métadonnées de schéma, compteurs,
+#     messages d'erreur Prisma — sans valeurs de données) ;
+#   - plus une étape Vercel (VERCEL_TOKEN) : SHA du déploiement de production
+#     courant + lignes d'erreur runtime ([DOSSIER_DETAIL] …) du dernier run.
+#
+# Secrets requis : DATABASE_URL (production), VERCEL_TOKEN (optionnel).
+# Lancer : Actions → « Diagnostic détail dossier » → Run workflow
+# (ou API : POST /actions/workflows/diag-dossier-detail.yml/dispatches).
+name: Diagnostic détail dossier (production)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diag-dossier-detail
+  cancel-in-progress: false
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
+    steps:
+      - name: Checkout du dépôt
+        uses: actions/checkout@v5
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Dépendances + client Prisma
+        run: npm ci && npx prisma generate
+
+      - name: Diagnostic (lecture seule)
+        run: node scripts/diag-detail-prod.mjs
