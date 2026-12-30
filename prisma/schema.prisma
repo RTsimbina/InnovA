@@ -426,6 +426,12 @@ model FactureDossier {
   // le prestataire concerné est contrôlée applicativement (une facture du
   // même prestataire ne peut pas apparaître dans deux dossiers TP).
   numeroFacture String
+  // Refonte TP/RD (2026-12) — date propre de la facture, si disponible à la
+  // réception (spécification TP §3 « Date de facture »). Colonne ADDITIVE et
+  // NULLable : aucune donnée historique n'est altérée (migration
+  // 20261229120000_facture_date_facture) ; les réceptions antérieures restent
+  // sans date.
+  dateFacture   DateTime?
   montant       Decimal  @db.Decimal(18, 2)
   // EN_ATTENTE | VALIDE | REGLEE (statuts.ts FACTURE_STATUTS) — suivi
   // facture par facture de la validation et du règlement.
