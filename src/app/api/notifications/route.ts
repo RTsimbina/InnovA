@@ -29,10 +29,20 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '30', 10)));
   const nonLuesSeules = searchParams.get('nonLuesSeules') === '1';
+  // Archivage (messagerie 30/12/2026) : la cloche et le centre de
+  // notifications masquent par défaut les archivées ; ?archivees=1 liste les
+  // archivées (consultation), ?toutes=1 liste sans filtre d'archivage.
+  const archivesSeules = searchParams.get('archivees') === '1';
+  const toutes = searchParams.get('toutes') === '1';
 
   const where = {
     destinataireId: userId,
     ...(nonLuesSeules ? { lue: false } : {}),
+    ...(toutes
+      ? {}
+      : archivesSeules
+        ? { archivee: true }
+        : { archivee: false }),
   };
 
   const [notifications, nonLues] = await Promise.all([

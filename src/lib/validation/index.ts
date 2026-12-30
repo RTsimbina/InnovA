@@ -9,3 +9,4 @@ export * from "./finances";
 export * from "./referentiels";
 export * from "./imports";
 export * from "./divers";
+export * from "./messagerie";

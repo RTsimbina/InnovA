@@ -1,0 +1,96 @@
+# Worker « Surveillance SMTP » — toutes les 30 minutes
+# ─────────────────────────────────────────────────────────────────────────────
+# Service de messagerie InnovA (30/12/2026) : GitHub Actions exécute
+# EXCLUSIVEMENT les traitements automatiques. Toutes les 30 minutes :
+# handshake SMTP (AUCUN e-mail envoyé) de chaque infrastructure active
+# (Postfix InnovA / messagerie entreprise), mise à jour de la santé dans
+# Neon, alerte administrateurs sur dégradation (première occurrence) et
+# notification de rétablissement.
+#
+# Endpoint appelé : POST /api/messagerie/workers/surveiller (Bearer CRON_SECRET)
+
+name: Messagerie - Surveillance SMTP
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: messagerie-surveillance
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  surveiller:
+    name: Surveiller les serveurs SMTP
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Vérifier les secrets
+        id: secrets
+        env:
+          VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$VERCEL_APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::warning::Secrets VERCEL_APP_URL et/ou CRON_SECRET non configurés. Exécution ignorée."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Appeler /api/messagerie/workers/surveiller
+        if: steps.secrets.outputs.skip != 'true'
+        id: appel
+        env:
+          VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          VERCEL_PROTECTION_BYPASS: ${{ secrets.VERCEL_PROTECTION_BYPASS }}
+        run: |
+          HEADER_BYPASS=()
+          if [ -n "$VERCEL_PROTECTION_BYPASS" ]; then
+            HEADER_BYPASS=(-H "x-vercel-protection-bypass: ${VERCEL_PROTECTION_BYPASS}")
+          fi
+
+          HTTP_CODE=$(curl -sS -o /tmp/reponse.json -w '%{http_code}' \
+            --max-time 120 \
+            -X POST "${VERCEL_APP_URL}/api/messagerie/workers/surveiller" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json" \
+            "${HEADER_BYPASS[@]}" \
+            -d '{}')
+
+          echo "Code HTTP : ${HTTP_CODE}"
+          head -c 600 /tmp/reponse.json || true
+
+          if [ "${HTTP_CODE}" != "200" ]; then
+            echo "::error::L'endpoint /api/messagerie/workers/surveiller a répondu HTTP ${HTTP_CODE} (attendu : 200)."
+            exit 1
+          fi
+
+          # Compter les serveurs vérifiés et les transitions d'état
+          NB_OK=$(grep -oP '"ok":\s*true' /tmp/reponse.json | wc -l || echo 0)
+          NB_KO=$(grep -oP '"ok":\s*false' /tmp/reponse.json | wc -l || echo 0)
+          echo "nbOk=${NB_OK}"   >> "$GITHUB_OUTPUT"
+          echo "nbKo=${NB_KO}"   >> "$GITHUB_OUTPUT"
+
+      - name: Résumé
+        if: steps.secrets.outputs.skip != 'true'
+        env:
+          NB_OK: ${{ steps.appel.outputs.nbOk }}
+          NB_KO: ${{ steps.appel.outputs.nbKo }}
+        run: |
+          {
+            echo "### Surveillance SMTP — $(date -u '+%Y-%m-%d %H:%M') UTC"
+            echo ""
+            echo "| Serveurs | Valeur |"
+            echo "|----------|--------|"
+            echo "| Opérationnels | ${NB_OK:-?} |"
+            echo "| Indisponibles | ${NB_KO:-?} |"
+            echo ""
+            echo "Une dégradation déclenche une alerte (notification + e-mail) et s'affiche dans Messagerie → Configuration SMTP."
+          } >> "$GITHUB_STEP_SUMMARY"

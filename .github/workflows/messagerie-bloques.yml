@@ -1,0 +1,102 @@
+# Worker « Contrôle des messages bloqués » — toutes les 15 minutes
+# ─────────────────────────────────────────────────────────────────────────────
+# Service de messagerie InnovA (30/12/2026) : GitHub Actions exécute
+# EXCLUSIVEMENT les traitements automatiques. Toutes les 15 minutes :
+# récupération des verrous expirés, comptage des anomalies (incertains,
+# échecs 24 h, attente ancienne, bloqués, serveur indisponible) et alerte
+# administrateurs (notification interne + e-mail throttlé 6 h).
+#
+# Endpoint appelé : POST /api/messagerie/workers/bloques (Bearer CRON_SECRET)
+
+name: Messagerie - Messages bloqués
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: messagerie-bloques
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  bloques:
+    name: Contrôler les messages bloqués
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Vérifier les secrets
+        id: secrets
+        env:
+          VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$VERCEL_APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::warning::Secrets VERCEL_APP_URL et/ou CRON_SECRET non configurés. Exécution ignorée."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Appeler /api/messagerie/workers/bloques
+        if: steps.secrets.outputs.skip != 'true'
+        id: appel
+        env:
+          VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          VERCEL_PROTECTION_BYPASS: ${{ secrets.VERCEL_PROTECTION_BYPASS }}
+        run: |
+          HEADER_BYPASS=()
+          if [ -n "$VERCEL_PROTECTION_BYPASS" ]; then
+            HEADER_BYPASS=(-H "x-vercel-protection-bypass: ${VERCEL_PROTECTION_BYPASS}")
+          fi
+
+          HTTP_CODE=$(curl -sS -o /tmp/reponse.json -w '%{http_code}' \
+            --max-time 60 \
+            -X POST "${VERCEL_APP_URL}/api/messagerie/workers/bloques" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json" \
+            "${HEADER_BYPASS[@]}" \
+            -d '{}')
+
+          echo "Code HTTP : ${HTTP_CODE}"
+          head -c 400 /tmp/reponse.json || true
+
+          if [ "${HTTP_CODE}" != "200" ]; then
+            echo "::error::L'endpoint /api/messagerie/workers/bloques a répondu HTTP ${HTTP_CODE} (attendu : 200)."
+            exit 1
+          fi
+
+          extraire() {
+            grep -oP "\"$1\":\s*\K[0-9]+" /tmp/reponse.json || echo 0
+          }
+          echo "incertains=$(extraire incertains)"        >> "$GITHUB_OUTPUT"
+          echo "echecs24h=$(extraire echecs24h)"          >> "$GITHUB_OUTPUT"
+          echo "enAttenteAnciens=$(extraire enAttenteAnciens)" >> "$GITHUB_OUTPUT"
+          echo "bloques=$(extraire bloques)"              >> "$GITHUB_OUTPUT"
+          echo "alerteNotifiee=$(extraire alerteNotifiee)" >> "$GITHUB_OUTPUT"
+
+      - name: Résumé
+        if: steps.secrets.outputs.skip != 'true'
+        env:
+          INCERTAINS: ${{ steps.appel.outputs.incertains }}
+          ECHECS: ${{ steps.appel.outputs.echecs24h }}
+          ATTENTE: ${{ steps.appel.outputs.enAttenteAnciens }}
+          BLOQUES: ${{ steps.appel.outputs.bloques }}
+          NOTIFIE: ${{ steps.appel.outputs.alerteNotifiee }}
+        run: |
+          {
+            echo "### Contrôle des messages bloqués — $(date -u '+%Y-%m-%d %H:%M') UTC"
+            echo ""
+            echo "| Indicateur | Valeur |"
+            echo "|------------|--------|"
+            echo "| Incertains | ${INCERTAINS:-?} |"
+            echo "| Échecs 24 h | ${ECHECS:-?} |"
+            echo "| En attente > 1 h | ${ATTENTE:-?} |"
+            echo "| Bloqués | ${BLOQUES:-?} |"
+            echo "| Alertes notifiées | ${NOTIFIE:-?} |"
+          } >> "$GITHUB_STEP_SUMMARY"

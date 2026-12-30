@@ -10,74 +10,27 @@
  * Cycle de vie :
  *   EN_ATTENTE → EN_COURS → ENVOYE
  *       ▲            └──────→ EN_ATTENTE (erreur temporaire + backoff)
+ *                    └──────→ INCERTAIN (remise ambiguë — vérification humaine)
  *                    └──────→ ECHEC     (erreur permanente ou max retries)
  *
  * Sûreté multi-instances : les messages sont RÉCLAMÉS de façon atomique avec
  * `FOR UPDATE SKIP LOCKED` (PostgreSQL) — deux workers ne peuvent jamais
  * prendre le même message, donc jamais d'envoi en double. Un fallback
  * optimiste (updateMany conditionnel) couvre les environnements non-Postgres.
+ *
+ * Statuts, types d'événements et backoff vivent dans ./constantes.ts (module
+ * feuille — aucun cycle queue ↔ delivery) ; le journal dans ./journal.ts.
  */
 
 import { db } from '../db';
 import { livrerMessage } from './delivery';
+import { journaliserEvenement } from './journal';
+import { STATUTS, TYPES_EVENEMENT, DELAIS_RETRY_S, calculerProchaineTentative } from './constantes';
 import { Prisma } from '@prisma/client';
 
-// ─── Configuration retry ─────────────────────────────────────────────────────
-
-/** Délais (secondes) avant la tentative n — backoff exponentiel + cap 6 h. */
-export const DELAIS_RETRY_S = [60, 300, 1800, 7200, 21600];
-
-export const STATUTS = {
-  EN_ATTENTE: 'EN_ATTENTE',
-  EN_COURS: 'EN_COURS',
-  ENVOYE: 'ENVOYE',
-  ECHEC: 'ECHEC',
-} as const;
-
-/** Types d'événements journalisés dans CourrielEvenement (historique du cycle de vie). */
-export const TYPES_EVENEMENT = {
-  MISE_EN_FILE: 'MISE_EN_FILE', // admis par le service, inséré dans la file
-  EN_COURS: 'EN_COURS',         // réclamé par un worker (claim atomique)
-  ENVOYE: 'ENVOYE',             // remis au relais SMTP (Message-ID obtenu)
-  RETRY: 'RETRY',               // erreur temporaire → nouvelle tentative programmée
-  ECHEC: 'ECHEC',               // erreur permanente ou max de tentatives atteint
-  RECUPERE: 'RECUPERE',         // orphelin EN_COURS remis EN_ATTENTE (crash worker)
-} as const;
-
-/**
- * Journalise un événement du cycle de vie d'un message (table CourrielEvenement).
- * Best-effort par conception : une panne du journal ne doit JAMAIS interrompre
- * le pipeline d'envoi (l'état courant reste porté par CourrielSortant.statut).
- */
-async function journaliserEvenement(
-  courrielId: string,
-  type: string,
-  opts: { fournisseur?: string; message?: string } = {},
-): Promise<void> {
-  try {
-    await db.courrielEvenement.create({
-      data: {
-        courrielId,
-        type,
-        fournisseur: opts.fournisseur ?? null,
-        message: opts.message?.slice(0, 900) ?? null,
-      },
-      select: { id: true },
-    });
-  } catch {
-    // Le journal est secondaire : on n'échoue jamais pour lui.
-  }
-}
-
-/**
- * Calcule la date de la prochaine tentative après l'échec n.
- * Retourne null si le nombre maximal de tentatives est dépassé (→ ECHEC).
- */
-export function calculerProchaineTentative(tentativesApresEchec: number, maintenant = new Date()): Date | null {
-  const index = tentativesApresEchec - 1; // après le 1er échec → DELAIS_RETRY_S[0]
-  if (index < 0 || index >= DELAIS_RETRY_S.length) return null;
-  return new Date(maintenant.getTime() + DELAIS_RETRY_S[index] * 1000);
-}
+// ─── Réexports pour la compatibilité (tests + modules existants) ─────────────
+export { STATUTS, TYPES_EVENEMENT, DELAIS_RETRY_S, calculerProchaineTentative };
+export { journaliserEvenement };
 
 // ─── Demande d'envoi ─────────────────────────────────────────────────────────
 
@@ -96,6 +49,9 @@ export interface DemandeEnFile {
   priorite?: number;
   source?: string | null;
   sourceId?: string | null;
+  /** Clé d'idempotence métier (unicité en base — un même événement métier
+   *  ne peut pas produire deux entrées de file). */
+  cleIdempotence?: string | null;
   /** Tenter la livraison immédiatement (e-mails interactifs : reset mdp, test…) */
   traiter?: boolean;
 }
@@ -125,6 +81,7 @@ export async function mettreEnFile(d: DemandeEnFile): Promise<ResultatEnFile> {
       priorite: d.priorite ?? 5,
       source: d.source ?? null,
       sourceId: d.sourceId ?? null,
+      cleIdempotence: d.cleIdempotence ?? null,
       statut: STATUTS.EN_ATTENTE,
     },
     select: { id: true },
@@ -220,17 +177,20 @@ export interface ResultatTraitement {
   envoyes: number;
   retriesProgrammes: number;
   echecsDefinitifs: number;
+  /** Remises ambiguës (INCERTAIN — vérification humaine requise) */
+  incertains: number;
   /** Erreurs détaillées pour le retour API / logs */
   erreurs: { id: string; erreur: string }[];
 }
 
 /**
- * Traite la file : réclame des messages, les livre via SMTP, met à jour
- * leur statut (ENVOYE / retry avec backoff / ECHEC).
+ * Traite la file : réclame des messages, les livre via la chaîne active
+ * (messagerie administrée ou legacy), met à jour leur statut (ENVOYE /
+ * retry avec backoff / INCERTAIN / ECHEC).
  */
 export async function traiterFile(opts: { limite?: number } = {}): Promise<ResultatTraitement> {
   const limite = Math.min(Math.max(opts.limite ?? 10, 1), 50);
-  const result: ResultatTraitement = { idsTraites: [], envoyes: 0, retriesProgrammes: 0, echecsDefinitifs: 0, erreurs: [] };
+  const result: ResultatTraitement = { idsTraites: [], envoyes: 0, retriesProgrammes: 0, echecsDefinitifs: 0, incertains: 0, erreurs: [] };
 
   const ids = await reclamerMessages(limite);
   if (ids.length === 0) return result;
@@ -265,13 +225,40 @@ export async function traiterFile(opts: { limite?: number } = {}): Promise<Resul
             messageId: livraison.messageId,
             envoyeLe: new Date(),
             derniereErreur: null,
+            incertainDepuis: null,
+            // Traçabilité multi-infrastructures : serveur réellement utilisé
+            serveurSmtpId: livraison.serveurId ?? msg.serveurSmtpId,
             updatedAt: new Date(),
           },
         });
         await journaliserEvenement(msg.id, TYPES_EVENEMENT.ENVOYE, {
+          fournisseur: livraison.serveur,
           message: livraison.messageId ? `Message-ID : ${livraison.messageId}` : undefined,
         });
         result.envoyes++;
+      } else if (livraison.resultatAmbigu) {
+        // ── Remise AMBIGUE (anti-doublon) ──────────────────────────────────
+        // La connexion s'est interrompue pendant l'échange : le destinataire
+        // a peut-être reçu le message. Ni retry automatique, ni bascule —
+        // seul un administrateur tranche (vue Messagerie → action « vérifier »).
+        await db.courrielSortant.update({
+          where: { id: msg.id },
+          data: {
+            statut: STATUTS.INCERTAIN,
+            tentatives: msg.tentatives + 1,
+            prochaineTentative: null,
+            derniereErreur: livraison.erreur?.slice(0, 900),
+            incertainDepuis: new Date(),
+            serveurSmtpId: livraison.serveurId ?? msg.serveurSmtpId,
+            updatedAt: new Date(),
+          },
+        });
+        await journaliserEvenement(msg.id, TYPES_EVENEMENT.INCERTAIN, {
+          fournisseur: livraison.serveur,
+          message: `Remise ambiguë (tentative ${msg.tentatives + 1}) : ${livraison.erreur ?? 'connexion interrompue'} — vérification humaine requise`,
+        });
+        result.incertains++;
+        result.erreurs.push({ id: msg.id, erreur: `Livraison incertaine : ${livraison.erreur}` });
       } else {
         const tentative = msg.tentatives + 1;
         const prochaine = calculerProchaineTentative(tentative);
@@ -362,7 +349,7 @@ export async function recupererOrphelins(): Promise<number> {
 }
 
 /**
- * Purge le journal : ENVOYE > 90 jours, ECHEC > 180 jours.
+ * Purge le journal : ENVOYE > 90 jours, ECHEC > 180 jours, BLOQUE > 180 jours.
  * Appelée par la route process (cron quotidien).
  */
 export async function purgerAnciens(): Promise<{ envoyes: number; echecs: number }> {
@@ -371,7 +358,7 @@ export async function purgerAnciens(): Promise<{ envoyes: number; echecs: number
     where: { statut: STATUTS.ENVOYE, envoyeLe: { lt: new Date(now - 90 * 24 * 3600 * 1000) } },
   });
   const echecs = await db.courrielSortant.deleteMany({
-    where: { statut: STATUTS.ECHEC, updatedAt: { lt: new Date(now - 180 * 24 * 3600 * 1000) } },
+    where: { statut: { in: [STATUTS.ECHEC, STATUTS.BLOQUE] }, updatedAt: { lt: new Date(now - 180 * 24 * 3600 * 1000) } },
   });
   return { envoyes: envoyes.count, echecs: echecs.count };
 }

@@ -66,10 +66,10 @@ function edgePassable(
 // ─── Modules & niveaux ───────────────────────────────────────────────────────
 
 describe('modules permissionnables', () => {
-  it('les 19 modules ont des clés uniques', () => {
+  it('les 20 modules ont des clés uniques', () => {
     const cles = MODULES_PERMISSIONNABLES.map(m => m.key);
     expect(new Set(cles).size).toBe(cles.length);
-    expect(cles.length).toBe(19);
+    expect(cles.length).toBe(20);
   });
 
   it('les 4 niveaux sont strictement ordonnés', () => {
@@ -318,8 +318,8 @@ describe('Edge DIRECTION_GENERALE — modules M ouverts, modules C/CAUCUN fermé
 
 // ─── Défauts par rôle — matrice du 14/12/2026 ────────────────────────────────
 
-describe('matrice complète — 7 rôles × 19 modules', () => {
-  it('chaque rôle interne porte un registre COMPLET des 19 modules', () => {
+describe('matrice complète — 7 rôles × 20 modules', () => {
+  it('chaque rôle interne porte un registre COMPLET des 20 modules', () => {
     for (const role of INTERNES) {
       expect(Object.keys(DEFAUTS_PAR_ROLE[role] ?? {}).sort())
         .toEqual(MODULES_PERMISSIONNABLES.map(m => m.key).sort());
@@ -438,7 +438,7 @@ describe('matrice complète — 7 rôles × 19 modules', () => {
 // ─── Verrou littéral — matrice du 14/12/2026, cellule par cellule ────────────
 
 /**
- * Table LITTÉRALE des 133 cellules de la « Matrice des accès par défaut —
+ * Table LITTÉRALE des 140 cellules de la « Matrice des accès par défaut —
  * InnovA » du 14/12/2026 : toute dérive silencieuse d'une cellule — même
  * cohérente en apparence — casse ce verrou (— → AUCUN · C → CONSULTATION ·
  * M → MODIFICATION · ADM → ADMINISTRATION).
@@ -451,7 +451,8 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     sante: 'ADMINISTRATION', utilisateurs: 'ADMINISTRATION', permissions: 'ADMINISTRATION',
     configuration: 'ADMINISTRATION', journal: 'ADMINISTRATION',
     'kpi-collaborateurs': 'ADMINISTRATION', ia: 'ADMINISTRATION', chat: 'ADMINISTRATION',
-    portail: 'ADMINISTRATION', aide: 'ADMINISTRATION',
+    // 30/12/2026 — service de messagerie (ADMINISTRATION partout pour l'ADMIN)
+    messagerie: 'ADMINISTRATION', portail: 'ADMINISTRATION', aide: 'ADMINISTRATION',
   },
   DIRECTION_GENERALE: {
     direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
@@ -463,7 +464,9 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     // en CONSULTATION — leurs seules écritures exigent ADMINISTRATION.
     journal: 'CONSULTATION',
     'kpi-collaborateurs': 'CONSULTATION', ia: 'CONSULTATION', chat: 'CONSULTATION',
-    portail: 'AUCUN', aide: 'MODIFICATION',
+    // 30/12/2026 : messagerie en CONSULTATION (supervision seule — écritures
+    // refusées au Edge, plafond aligné sur le réel).
+    messagerie: 'CONSULTATION', portail: 'AUCUN', aide: 'MODIFICATION',
   },
   RESPONSABLE_SERVICE: {
     direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
@@ -472,7 +475,9 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     sante: 'MODIFICATION', utilisateurs: 'MODIFICATION', permissions: 'AUCUN',
     configuration: 'MODIFICATION', journal: 'CONSULTATION',
     'kpi-collaborateurs': 'CONSULTATION', ia: 'CONSULTATION', chat: 'CONSULTATION',
-    portail: 'AUCUN', aide: 'MODIFICATION',
+    // 30/12/2026 : messagerie en CONSULTATION (DG ≡ RS — le menu reste
+    // masqué au RS, les écritures Edge sont refusées : supervision seule).
+    messagerie: 'CONSULTATION', portail: 'AUCUN', aide: 'MODIFICATION',
   },
   ACCUEIL: {
     direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'MODIFICATION',
@@ -480,7 +485,8 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'MODIFICATION',
     sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
     configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'CONSULTATION',
-    ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
+    ia: 'CONSULTATION', chat: 'CONSULTATION',
+    messagerie: 'AUCUN', portail: 'AUCUN', aide: 'CONSULTATION',
   },
   TECHNIQUE: {
     direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
@@ -488,7 +494,8 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     assures: 'MODIFICATION', prestataires: 'MODIFICATION', societes: 'MODIFICATION',
     sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
     configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'CONSULTATION',
-    ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
+    ia: 'CONSULTATION', chat: 'CONSULTATION',
+    messagerie: 'AUCUN', portail: 'AUCUN', aide: 'CONSULTATION',
   },
   COMPTABILITE: {
     direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
@@ -496,7 +503,8 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'MODIFICATION',
     sante: 'CONSULTATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
     configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'CONSULTATION',
-    ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
+    ia: 'CONSULTATION', chat: 'CONSULTATION',
+    messagerie: 'AUCUN', portail: 'AUCUN', aide: 'CONSULTATION',
   },
   SANTE: {
     direction: 'CONSULTATION', dossiers: 'MODIFICATION', import: 'CONSULTATION',
@@ -504,12 +512,13 @@ const MATRICE_14_12_2026: Record<string, Record<string, NiveauPermission>> = {
     assures: 'CONSULTATION', prestataires: 'CONSULTATION', societes: 'CONSULTATION',
     sante: 'MODIFICATION', utilisateurs: 'AUCUN', permissions: 'AUCUN',
     configuration: 'AUCUN', journal: 'AUCUN', 'kpi-collaborateurs': 'CONSULTATION',
-    ia: 'CONSULTATION', chat: 'CONSULTATION', portail: 'AUCUN', aide: 'CONSULTATION',
+    ia: 'CONSULTATION', chat: 'CONSULTATION',
+    messagerie: 'AUCUN', portail: 'AUCUN', aide: 'CONSULTATION',
   },
 };
 
-describe('verrou littéral — matrice 14/12/2026 mise à jour audit 18/12/2026 (133 cellules)', () => {
-  it('la table littérale couvre exactement les 7 rôles × 19 modules du code', () => {
+describe('verrou littéral — matrice 14/12/2026 mise à jour audit 18/12/2026 (140 cellules)', () => {
+  it('la table littérale couvre exactement les 7 rôles × 20 modules du code', () => {
     expect(Object.keys(MATRICE_14_12_2026).sort()).toEqual([...INTERNES].sort());
     for (const role of Object.keys(MATRICE_14_12_2026)) {
       expect(Object.keys(MATRICE_14_12_2026[role]).sort())

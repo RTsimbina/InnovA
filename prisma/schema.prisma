@@ -842,6 +842,19 @@ model CourrielSortant {
   /// Expéditeur personnalisé éventuel ("Nom <adresse>") et Reply-To
   fromPersonnalise String?
   replyTo     String?
+  /// Serveur SMTP réellement utilisé à la dernière tentative (architecture
+  /// messagerie 30/12/2026 — routage Postfix / Entreprise / secours).
+  /// Null = envoi historique (antérieur au service) ou livraison legacy.
+  serveurSmtpId String?
+  serveur     ServeurSmtp? @relation("CourrielServeurSmtp", fields: [serveurSmtpId], references: [id], onDelete: SetNull)
+  /// Horodatage du passage en INCERTAIN : le résultat de la remise est
+  /// ambigu (connexion perdue après acceptation du message) — anti-doublon,
+  /// le message n'est JAMAIS renvoyé automatiquement tant qu'il n'est pas
+  /// vérifié par un administrateur (action « vérifier » de la vue Messagerie).
+  incertainDepuis DateTime?
+  /// Clé d'idempotence métier optionnelle (unicité : un même événement
+  /// métier ne peut pas produire deux entrées de file). Null = pas de clé.
+  cleIdempotence String? @unique
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   envoyeLe    DateTime?
@@ -852,6 +865,7 @@ model CourrielSortant {
   @@index([statut, prochaineTentative])
   @@index([destinatairePrincipal, createdAt])
   @@index([categorie])
+  @@index([serveurSmtpId])
 }
 
 /// Journal d'événements du cycle de vie de chaque e-mail (rôle de la table
@@ -1082,11 +1096,28 @@ model Notification {
   expediteurRole String?
   lue            Boolean     @default(false)
   lueLe          DateTime?
+  /// Catégorie fonctionnelle (messagerie 30/12/2026) — DOSSIER | DIC |
+  /// TECHNIQUE | COMPTABILITE | REPORTING | ADMINISTRATION | MESSAGERIE |
+  /// ALERTE — src/lib/messagerie/referentiels.ts CATEGORIES_NOTIFICATION.
+  /// DOSSIER par défaut : toutes les notifications existantes sont du circuit.
+  categorie      String      @default("DOSSIER")
+  /// BASSE | NORMALE | HAUTE | URGENTE (affichage + tri du centre de
+  /// notifications) — src/lib/messagerie/referentiels.ts PRIORITES_NOTIFICATION.
+  priorite       String      @default("NORMALE")
+  /// Archivage (le centre de notifications archive sans jamais supprimer —
+  /// traçabilité conservée ; seule la liste courante masque les archivées).
+  archivee       Boolean     @default(false)
+  archiveeLe     DateTime?
+  /// Relance unique (worker horaire — messagerie) : horodatage du rappel
+  /// automatique d'une notification non lue. Une seule relance par
+  /// notification : jamais de spam répété heure après heure.
+  relanceeLe     DateTime?
   createdAt      DateTime    @default(now())
 
   @@index([destinataireId, lue])
   @@index([destinataireId, createdAt])
   @@index([dossierId])
+  @@index([destinataireId, archivee])
 }
 
 // ─── Audit 16/12/2026 — Plan de correction des 837 anomalies ─────────────────
@@ -1206,4 +1237,101 @@ model AssistantMessage {
   createdAt      DateTime @default(now())
 
   @@index([conversationId, createdAt])
+}
+
+// ─── Service de messagerie — infrastructure SMTP (30/12/2026) ───────────────
+// Une ligne = UNE infrastructure de livraison administrable sans toucher au
+// code : le serveur Postfix autonome d'InnovA (type POSTFIX) et le serveur de
+// messagerie déjà disponible dans l'entreprise (type ENTREPRISE). Le mot de
+// passe est chiffré AES-256-GCM (SERVER_ENCRYPTION_KEY, même mécanisme que
+// ConfigurationEmail) et n'est JAMAIS renvoyé en clair par l'API.
+// Le choix du serveur principal et du secours vit dans ConfigurationMessagerie
+// (mode POSTFIX | ENTREPRISE | PRINCIPAL_SECOURS) : basculer d'une
+// infrastructure à l'autre est un paramétrage, pas un déploiement.
+model ServeurSmtp {
+  id         String   @id @default(cuid())
+  nom        String   @unique             // Libellé lisible : "Postfix InnovA", "SMTP Entreprise"
+  /// POSTFIX | ENTREPRISE — src/lib/messagerie/referentiels.ts TYPES_SERVEUR_SMTP
+  type       String
+  hote       String                       // ex. smtp.innovapp.mg
+  port       Int                          // 25 | 465 | 587 | 2525
+  /// AUCUNE | STARTTLS | SSL — src/lib/messagerie/referentiels.ts SECURITE_SMTP
+  securite   String   @default("STARTTLS")
+  utilisateur String?
+  /// Mot de passe chiffré (AES-256-GCM) — jamais renvoyé par l'API
+  motDePasse String?
+  /// Adresse expéditeur par défaut de cette infrastructure ("InnovA <no-reply@…>")
+  emailExpediteur String?
+  /// Serveur utilisable par le routage (un serveur désactivé est ignoré,
+  /// même s'il est référencé comme principal)
+  actif      Boolean  @default(true)
+  // ── Surveillance (worker 30 min) ──────────────────────────────────────────
+  /// INCONNU | OK | INDISPONIBLE — src/lib/messagerie/referentiels.ts ETATS_SANTE
+  statutSante String  @default("INCONNU")
+  derniereVerification DateTime?
+  latenceMs  Int?
+  /// Série d'échecs consécutifs (remise à zéro au premier succès)
+  verificationsEchouees Int @default(0)
+  /// Dernier message d'échec de vérification (diagnostic rapide dans l'UI)
+  derniereErreurVerif String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  /// E-mails dont la dernière tentative a utilisé ce serveur (historique)
+  courriels  CourrielSortant[] @relation("CourrielServeurSmtp")
+}
+
+// ─── Service de messagerie — configuration centrale (singleton) ─────────────
+// Une seule ligne (id fixe "messagerie"), créée automatiquement au premier
+// accès. Le mode de livraison est administrable depuis l'interface sans
+// modifier le code source (décision 3 de la spécification consolidée).
+// actif = false → l'ancienne chaîne de livraison (Resend / ConfigurationEmail
+// / env) reprend la main : bascule de repli contrôlée, jamais d'interruption.
+model ConfigurationMessagerie {
+  id             String   @id @default("messagerie")
+  /// POSTFIX | ENTREPRISE | PRINCIPAL_SECOURS — MODES_LIVRAISON
+  modeLivraison  String   @default("PRINCIPAL_SECOURS")
+  /// Références ServeurSmtp (validation applicative — pas de FK pour éviter
+  /// le cycle de suppression des deux extrémités du couple principal/secours)
+  serveurPrincipalId String?
+  serveurSecoursId   String?
+  /// En mode PRINCIPAL_SECOURS : tenter automatiquement le secours quand le
+  /// principal est INDISPONIBLE (surveillance) ou refuse la connexion.
+  basculeAutoSecours Boolean @default(true)
+  /// Interrupteur général du nouveau moteur : false → chaîne legacy
+  actif          Boolean  @default(true)
+  /// Délai (heures) avant relance des notifications internes non lues (worker horaire)
+  relanceApresHeures Int @default(24)
+  /// Adresse(s) e-mail des destinataires d'alertes et du rapport quotidien
+  /// (JSON array de chaînes — la liste peut inclure des externes)
+  destinatairesAdministration String @default("[]")
+  majParId   String?
+  majParNom  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// ─── Service de messagerie — rapports et alertes des workers ────────────────
+// Une ligne par alerte du matin (ALERTE_MATIN) ou rapport du soir
+// (RAPPORT_SOIR) produit par GitHub Actions. Le contenu JSON fige les
+// compteurs du jour ; la ligne sert aussi de preuve d'exécution du worker
+// (vue Automatisation de la Messagerie).
+model RapportMessagerie {
+  id         String   @id @default(cuid())
+  /// ALERTE_MATIN | RAPPORT_SOIR — src/lib/messagerie/referentiels.ts
+  type       String
+  /// Début de journée (fuseau Indian/Antananarivo) couverte par le rapport
+  dateRapport DateTime
+  contenu    String   @default("{}")   // JSON : compteurs détaillés (statuts, catégories, serveurs, anomalies)
+  totalEnvoyes  Int   @default(0)
+  totalEchecs   Int   @default(0)
+  totalEnAttente Int  @default(0)
+  totalIncertain Int  @default(0)
+  /// true dès que l'e-mail de synthèse a été mis en file (destinatairesAdministration)
+  emailEnfile   Boolean @default(false)
+  destinataires String?
+  createdAt  DateTime @default(now())
+
+  @@index([type, dateRapport])
+  @@index([dateRapport])
 }
