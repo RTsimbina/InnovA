@@ -266,7 +266,7 @@ export default function ImportView() {
 
       {/* ── DIALOGUE : Saisie manuelle Remboursement Assuré ── */}
       <Dialog open={showManualRemboursement} onOpenChange={setShowManualRemboursement}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Users className="size-5 text-info-600" />
@@ -279,7 +279,7 @@ export default function ImportView() {
 
       {/* ── DIALOGUE : Saisie manuelle Règlement Prestataire ── */}
       <Dialog open={showManualReglement} onOpenChange={setShowManualReglement}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Building2 className="size-5 text-amber-600" />

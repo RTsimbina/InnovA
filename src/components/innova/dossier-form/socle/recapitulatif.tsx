@@ -65,8 +65,8 @@ export default function Recapitulatif({ blocs, erreurs, surAllerErreur }: Recapi
               Champs obligatoires à compléter :
             </p>
             <ul className="space-y-1">
-              {erreurs.map(message => (
-                <li key={message}>
+              {erreurs.map((message, index) => (
+                <li key={`${message}-${index}`}>
                   <button
                     type="button"
                     className="text-xs text-red-700 dark:text-red-300 underline underline-offset-2 hover:no-underline text-left"

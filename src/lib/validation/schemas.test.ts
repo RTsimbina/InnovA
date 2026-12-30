@@ -40,6 +40,38 @@ describe("dossierCreateSchema", () => {
     }
   });
 
+  it("refonte TP/RD : accepte priorite NORMALE|URGENTE et refuse les autres valeurs", () => {
+    const ok = dossierCreateSchema.safeParse({ ...VALID_DOSSIER, priorite: "URGENTE", motifPriorite: "Intervention chirurgicale immédiate" });
+    expect(ok.success).toBe(true);
+    if (ok.success) {
+      expect(ok.data.priorite).toBe("URGENTE");
+      expect(ok.data.motifPriorite).toBe("Intervention chirurgicale immédiate");
+    }
+    const ko = dossierCreateSchema.safeParse({ ...VALID_DOSSIER, priorite: "CRITIQUE" });
+    expect(ko.success).toBe(false);
+    // Absente → undefined (le serveur applique le défaut NORMALE).
+    const sans = dossierCreateSchema.safeParse(VALID_DOSSIER);
+    if (sans.success) expect(sans.data.priorite).toBeUndefined();
+  });
+
+  it("refonte TP/RD : accepte une facture individuelle avec dateFacture et la convertit en Date", () => {
+    const r = dossierCreateSchema.safeParse({
+      ...VALID_DOSSIER,
+      categorieDossier: "REGLEMENT_PRESTATAIRE",
+      factures: [{ numeroFacture: "FAC-001", montant: 150000, dateFacture: "2026-01-10" }],
+    });
+    expect(r.success).toBe(true);
+    if (r.success) {
+      expect(r.data.factures?.[0]?.dateFacture).toBeInstanceOf(Date);
+    }
+    // Date de facture invalide → refus
+    const ko = dossierCreateSchema.safeParse({
+      ...VALID_DOSSIER,
+      factures: [{ numeroFacture: "FAC-001", montant: 150000, dateFacture: "pas-une-date" }],
+    });
+    expect(ko.success).toBe(false);
+  });
+
   it("refuse un montant réclamé négatif", () => {
     const r = dossierCreateSchema.safeParse({ ...VALID_DOSSIER, montantReclame: -5000 });
     expect(r.success).toBe(false);

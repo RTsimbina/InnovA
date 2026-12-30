@@ -20,7 +20,7 @@ import {
 function dbMock(config: {
   prestataire?: { nom: string; actif: boolean } | null;
   numeroTPPris?: { numeroDossier: string } | null;
-  facturePrise?: { numeroFacture: string; dossier: { numeroDossier: string } } | null;
+  facturePrise?: { numeroFacture: string; dossier: { numeroDossier: string; prestataire?: { nom: string } } } | null;
   patient?: { nom: string; actif: boolean; societeId: string } | null;
 } = {}): FacturesDb {
   return {
@@ -175,5 +175,109 @@ describe('verifierAffiliationPatient — contrôles du formulaire de réception 
     await expect(
       verifierAffiliationPatient(db, { assureId: 'a1', societeId: 'soc-1' })
     ).resolves.toContain('n\u2019est pas rattaché au souscripteur');
+  });
+});
+
+// ─── Refonte TP/RD (2026-12) — détection NON bloquante de doublons ──────────
+// Spécification §7 : « sans bloquer automatiquement les cas légitimes » —
+// les fonctions renvoient des ALERTES, jamais un refus de création.
+
+import {
+  detecterDoublonsPotentielsTp,
+  detecterDoublonsPotentielsRd,
+} from './creation-factures';
+
+describe('detecterDoublonsPotentielsTp — alertes sans blocage', () => {
+  it('signale des montants identiques entre factures de la même saisie', async () => {
+    const db = dbMock();
+    const alertes = await detecterDoublonsPotentielsTp(db, {
+      factures: [
+        { numeroFacture: 'FAC-A', montant: 100000 },
+        { numeroFacture: 'FAC-B', montant: 100000 },
+        { numeroFacture: 'FAC-C', montant: 50000 },
+      ],
+      prestataireId: 'p1',
+    });
+    expect(alertes).toHaveLength(1);
+    expect(alertes[0].type).toBe('warning');
+    expect(alertes[0].message).toContain('100000.00 Ar');
+    expect(alertes[0].message).toContain('FAC-A');
+    expect(alertes[0].message).toContain('FAC-B');
+  });
+
+  it('signale une référence existant pour un AUTRE prestataire (vigilance, pas blocage)', async () => {
+    const db = dbMock({
+      facturePrise: {
+        numeroFacture: 'FAC-A',
+        dossier: { numeroDossier: 'DOS-2026-009', prestataire: { nom: 'Clinique B' } },
+      },
+    });
+    const alertes = await detecterDoublonsPotentielsTp(db, {
+      factures: [{ numeroFacture: 'FAC-A', montant: 100000 }],
+      prestataireId: 'p1',
+    });
+    expect(alertes.some((a) => a.message.includes('Clinique B'))).toBe(true);
+    expect(alertes.some((a) => a.type === 'info')).toBe(true);
+  });
+
+  it('aucune alerte pour une saisie propre', async () => {
+    const db = dbMock();
+    const alertes = await detecterDoublonsPotentielsTp(db, {
+      factures: [
+        { numeroFacture: 'FAC-A', montant: 100000 },
+        { numeroFacture: 'FAC-B', montant: 150000 },
+      ],
+      prestataireId: 'p1',
+    });
+    expect(alertes).toEqual([]);
+  });
+});
+
+describe('detecterDoublonsPotentielsRd — resoumissions possibles', () => {
+  const dateSoins = new Date('2026-12-15T10:00:00Z');
+
+  function dbRd(similaires: { numeroDossier: string; statut: string }[]) {
+    return {
+      ...dbMock(),
+      dossier: {
+        ...dbMock().dossier,
+        findMany: vi.fn().mockResolvedValue(similaires),
+      },
+    } as unknown as FacturesDb;
+  }
+
+  it('signale un dossier identique (même assuré, même jour, même montant)', async () => {
+    const db = dbRd([{ numeroDossier: 'DOS-2026-010', statut: 'VALIDE' }]);
+    const alertes = await detecterDoublonsPotentielsRd(db, {
+      assureId: 'a1',
+      dateSoins,
+      montantReclame: 250000,
+    });
+    expect(alertes).toHaveLength(1);
+    expect(alertes[0].type).toBe('warning');
+    expect(alertes[0].message).toContain('DOS-2026-010');
+    const where = (db.dossier.findMany as ReturnType<typeof vi.fn>).mock.calls[0][0].where;
+    expect(where.assureId).toBe('a1');
+    expect(where.montantReclame).toBe(250000);
+  });
+
+  it('aucune alerte sans dossier similaire', async () => {
+    const db = dbRd([]);
+    const alertes = await detecterDoublonsPotentielsRd(db, {
+      assureId: 'a1',
+      dateSoins,
+      montantReclame: 250000,
+    });
+    expect(alertes).toEqual([]);
+  });
+
+  it('aucune alerte sans bénéficiaire rattaché (pas de corrélation approximative)', async () => {
+    const db = dbRd([{ numeroDossier: 'DOS-2026-010', statut: 'VALIDE' }]);
+    const alertes = await detecterDoublonsPotentielsRd(db, {
+      assureId: null,
+      dateSoins,
+      montantReclame: 250000,
+    });
+    expect(alertes).toEqual([]);
   });
 });
