@@ -43,6 +43,7 @@ import JournalView from '@/components/innova/journal-view';
 import ProfilView from '@/components/innova/profil-view';
 import KpiCollaborateursView from '@/components/innova/kpi-collaborateurs/kpi-collaborateurs-view';
 import MaPerformanceView from '@/components/innova/kpi-collaborateurs/ma-performance-view';
+import MessagerieView from '@/components/innova/messagerie/messagerie-view';
 import AideView from '@/components/innova/aide-view';
 import PermissionsView from '@/components/innova/permissions/permissions-view';
 // Définition PURE de la navigation (extraite pour être testée — Règle n° 1 :
@@ -402,6 +403,7 @@ function ContenuSante() {
           {isViewAllowed && view === 'journal' && <JournalView />}
           {isViewAllowed && view === 'sante' && <SanteView />}
           {isViewAllowed && view === 'kpi-collaborateurs' && <KpiCollaborateursView />}
+          {isViewAllowed && view === 'messagerie' && <MessagerieView />}
           {isViewAllowed && view === 'ma-performance' && <MaPerformanceView />}
           {isViewAllowed && view === 'aide' && <AideView />}
         </main>

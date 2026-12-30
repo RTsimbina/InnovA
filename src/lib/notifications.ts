@@ -43,6 +43,13 @@ export const NOTIFICATION_TYPES = {
   REJET: 'REJET',
   /** Dossier retourné pour correction / informations complémentaires. */
   RETOUR: 'RETOUR',
+  // ── Service de messagerie (30/12/2026) — types des workers automatiques ──
+  /** Contrôle des messages bloqués : anomalies détectées. */
+  MESSAGERIE_BLOQUES: 'MESSAGERIE_BLOQUES',
+  /** Surveillance SMTP : dégradation ou rétablissement d'un serveur. */
+  MESSAGERIE_SANTE: 'MESSAGERIE_SANTE',
+  /** Relance horaire : livraisons incertaines anciennes à vérifier. */
+  MESSAGERIE_RELANCE: 'MESSAGERIE_RELANCE',
 } as const;
 
 export type TypeNotification = (typeof NOTIFICATION_TYPES)[keyof typeof NOTIFICATION_TYPES];

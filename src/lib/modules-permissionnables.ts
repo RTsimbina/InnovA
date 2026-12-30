@@ -69,6 +69,7 @@ export const MODULES_PERMISSIONNABLES: ModulePermissionnable[] = [
   { key: 'permissions', label: 'Accès & Permissions', section: 'CONFIGURATION' },
   { key: 'configuration', label: 'Configuration Bots', section: 'CONFIGURATION' },
   { key: 'journal', label: 'Journal de Bord', section: 'CONFIGURATION' },
+  { key: 'messagerie', label: 'Messagerie & Notifications', section: 'CONFIGURATION' },
   { key: 'kpi-collaborateurs', label: 'Performance des collaborateurs', section: 'CONFIGURATION' },
   { key: 'ia', label: 'Intelligence IA', section: 'IA' },
   { key: 'chat', label: 'Assistant IA', section: 'IA' },
@@ -121,7 +122,10 @@ const LIGNE_DIRECTION: Record<string, NiveauPermission> = {
   // incohérences I-2/I-3) — les écritures de ces deux modules (purge du
   // Journal de Bord, objectifs/seuils KPI) exigent ADMINISTRATION et restent
   // refusées au Edge pour DG/RS : le plafond affiché suit le réel.
-  journal: C, 'kpi-collaborateurs': C,
+  // messagerie : CONSULTATION pour DG (supervision seule) — le pare-feu Edge
+  // refuse déjà ses écritures (PUT configuration, serveurs, actions) au
+  // DG : le plafond affiché suit le réel (30/12/2026).
+  journal: C, 'kpi-collaborateurs': C, messagerie: C,
   ia: C, chat: C,
   portail: 'AUCUN', // module réservé à l'ADMINISTRATEUR
   aide: MOD,
@@ -139,6 +143,9 @@ export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>>
     'kpi-collaborateurs': C, // consultation seule : le paramétrage (objectifs/seuils) exige ADMINISTRATION — audit 18/12/2026 (I-3)
     comptabilite: 'AUCUN', reporting: 'AUCUN', utilisateurs: 'AUCUN',
     permissions: 'AUCUN', configuration: 'AUCUN', journal: 'AUCUN',
+    // Messagerie : module réservé a l'ADMINISTRATEUR (DG en consultation) —
+    // le pare-feu Edge refuse deja toute ecriture a ce role (30/12/2026).
+    messagerie: 'AUCUN',
     portail: 'AUCUN',
   },
   TECHNIQUE: {
@@ -150,6 +157,9 @@ export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>>
     'kpi-collaborateurs': C, // consultation seule : le paramétrage (objectifs/seuils) exige ADMINISTRATION — audit 18/12/2026 (I-3)
     reporting: 'AUCUN', utilisateurs: 'AUCUN',
     permissions: 'AUCUN', configuration: 'AUCUN', journal: 'AUCUN',
+    // Messagerie : module réservé a l'ADMINISTRATEUR (DG en consultation) —
+    // le pare-feu Edge refuse deja toute ecriture a ce role (30/12/2026).
+    messagerie: 'AUCUN',
     portail: 'AUCUN',
   },
   COMPTABILITE: {
@@ -159,7 +169,11 @@ export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>>
     aide: MOD, // extension par surcharge documentée (guides éditables — modèle GuideAide)
     'kpi-collaborateurs': C, // consultation seule : le paramétrage (objectifs/seuils) exige ADMINISTRATION — audit 18/12/2026 (I-3)
     utilisateurs: 'AUCUN', permissions: 'AUCUN',
-    configuration: 'AUCUN', journal: 'AUCUN', portail: 'AUCUN',
+    configuration: 'AUCUN', journal: 'AUCUN',
+    // Messagerie : module réservé à l'ADMINISTRATEUR (DG en consultation) —
+    // le pare-feu Edge refuse déjà toute écriture à ce rôle (30/12/2026).
+    messagerie: 'AUCUN',
+    portail: 'AUCUN',
   },
   SANTE: {
     sante: MOD, dossiers: MOD,
@@ -170,6 +184,9 @@ export const PLAFONDS_PAR_ROLE: Record<string, Record<string, NiveauPermission>>
     direction: C,
     comptabilite: 'AUCUN', reporting: 'AUCUN', utilisateurs: 'AUCUN',
     permissions: 'AUCUN', configuration: 'AUCUN', journal: 'AUCUN',
+    // Messagerie : module réservé a l'ADMINISTRATEUR (DG en consultation) —
+    // le pare-feu Edge refuse deja toute ecriture a ce role (30/12/2026).
+    messagerie: 'AUCUN',
     portail: 'AUCUN',
   },
 };

@@ -589,6 +589,76 @@ export const API_PERMISSIONS: Record<
   '/api/mail/dns-check': {
     roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'], // GET = statut SPF / DKIM / DMARC du domaine
   },
+  // ─── Service de messagerie (30/12/2026) — administration & supervision ────
+  // Neon = centre de gestion des notifications ; GitHub Actions = traitements
+  // automatiques EXCLUSIFS (workers /api/messagerie/workers/* : accès machine
+  // Bearer CRON_SECRET uniquement, fail-closed au Edge §3quater de proxy.ts —
+  // aucune session navigateur n'atteint ces routes, aucune entrée ici).
+  // DIRECTION_GENERALE : consultation (matrice module « messagerie ») ;
+  // toute écriture (mode de livraison, serveurs, actions sur la file) reste
+  // réservée à l'ADMINISTRATEUR.
+  '/api/messagerie/configuration': {
+    roles: ['ADMINISTRATEUR'],
+    methods: {
+      GET: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+      PUT: ['ADMINISTRATEUR'],
+    },
+    only: ['GET', 'PUT'],
+  },
+  '/api/messagerie/serveurs': {
+    roles: ['ADMINISTRATEUR'],
+    methods: {
+      GET: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+      POST: ['ADMINISTRATEUR'],
+    },
+  },
+  // Serveur [id] (PUT/DELETE) et [id]/tester (POST — diagnostic sans envoi) :
+  // préfixe plus long que la collection, écrites ADMINISTRATEUR seul.
+  '/api/messagerie/serveurs/': {
+    roles: ['ADMINISTRATEUR'],
+    methods: {
+      PUT: ['ADMINISTRATEUR'],
+      DELETE: ['ADMINISTRATEUR'],
+      POST: ['ADMINISTRATEUR'],
+    },
+    only: ['PUT', 'DELETE', 'POST'],
+  },
+  '/api/messagerie/emails': {
+    roles: ['ADMINISTRATEUR'],
+    methods: {
+      GET: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+    },
+    only: ['GET'],
+  },
+  // Détail [id] (GET) et actions [id]/action (POST) sur la file.
+  '/api/messagerie/emails/': {
+    roles: ['ADMINISTRATEUR'],
+    methods: {
+      GET: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+      POST: ['ADMINISTRATEUR'],
+    },
+  },
+  '/api/messagerie/notifications': {
+    roles: ['ADMINISTRATEUR'],
+    methods: {
+      GET: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+    },
+    only: ['GET'],
+  },
+  '/api/messagerie/statistiques': {
+    roles: ['ADMINISTRATEUR'],
+    methods: {
+      GET: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+    },
+    only: ['GET'],
+  },
+  '/api/messagerie/rapports': {
+    roles: ['ADMINISTRATEUR'],
+    methods: {
+      GET: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
+    },
+    only: ['GET'],
+  },
   '/api/alertes': {
     // Audit permissions 18/12/2026 (incohérence I-4) : SANTE ajouté — les
     // alertes IA sont chargées par le DÉTAIL de dossier (use-dossier-alertes-

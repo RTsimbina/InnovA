@@ -75,6 +75,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
     chat: TOUS,
     portail: TOUS,
     aide: TOUS,
+    messagerie: TOUS,
   },
   // ─── Direction Générale (matrice 14/12/2026 — colonne « Direction G. ») ──
   // Pilotage transversal : dossiers/import/technique/comptabilite et gestion
@@ -107,6 +108,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
     ia: C,
     chat: C,
     portail: N,
+    messagerie: C,
     aide: M,
   },
   // ─── Responsable de service (matrice 14/12/2026 — colonne « Resp. serv. »)
@@ -135,6 +137,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
     ia: C,
     chat: C,
     portail: N,
+    messagerie: C,
     aide: M,
   },
   // ─── Accueil (matrice 14/12/2026 — colonne « Accueil ») ──────────────────
@@ -161,6 +164,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
     ia: C,
     chat: C,
     portail: N,
+    messagerie: N,
     aide: C,
   },
   // ─── Service Technique (matrice 14/12/2026 — colonne « Tech. ») ──────────
@@ -186,6 +190,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
     ia: C,
     chat: C,
     portail: N,
+    messagerie: N,
     aide: C,
   },
   // ─── Comptabilité (matrice 14/12/2026 — colonne « Compta. ») ─────────────
@@ -211,6 +216,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
     ia: C,
     chat: C,
     portail: N,
+    messagerie: N,
     aide: C,
   },
   // ─── Contrôle Santé (matrice 14/12/2026 — colonne « Contrôle Santé ») ────
@@ -237,6 +243,7 @@ export const DEFAUTS_PAR_ROLE: Record<string, Record<string, NiveauPermission>> 
     ia: C,
     chat: C,
     portail: N,
+    messagerie: N,
     aide: C,
   },
 };
@@ -263,6 +270,7 @@ const ROUTES_HORS_MATRICE = [
   '/api/kpi/ma-performance',
   '/api/mail/send',
   '/api/mail/process',
+  '/api/messagerie/workers',
   '/api/sante/verifier-assure',
 ] as const;
 
@@ -334,6 +342,11 @@ const ROUTE_VUES: Array<{ prefixe: string; vue: string }> = [
   { prefixe: '/api/email-config', vue: 'configuration' },
   { prefixe: '/api/mail/dns-check', vue: 'configuration' },
   { prefixe: '/api/mail', vue: 'configuration' },
+  // ─── Service de messagerie (30/12/2026) — module « messagerie » ──────────
+  // Les workers (/api/messagerie/workers/*) sont HORS matrice (accès machine
+  // Bearer CRON_SECRET fail-closed) ; les routes d'administration et de
+  // supervision portent le module « messagerie » (DG = consultation).
+  { prefixe: '/api/messagerie', vue: 'messagerie' },
 ];
 
 /** Résout le module d'une route API ; null si hors matrice. */

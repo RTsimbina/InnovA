@@ -141,10 +141,10 @@ describe('niveauEffectif — plafond du rôle (§5)', () => {
 });
 
 describe('niveauxEffectifs — registre complet + plafonnement (§4-§5)', () => {
-  it('le registre couvre les 19 modules pour chaque rôle interne (7 profils testés)', async () => {
+  it('le registre couvre les 20 modules pour chaque rôle interne (7 profils testés)', async () => {
     for (const role of ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE', 'ACCUEIL', 'TECHNIQUE', 'COMPTABILITE', 'SANTE']) {
       const effectifs = await niveauxEffectifs(role, 'u-1');
-      expect(Object.keys(effectifs).sort()).toHaveLength(19);
+      expect(Object.keys(effectifs).sort()).toHaveLength(20);
     }
   });
 

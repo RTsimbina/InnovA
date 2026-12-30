@@ -183,6 +183,29 @@ export default async function proxy(request: NextRequest) {
     });
   }
 
+  // 3quater. Service de messagerie — workers GitHub Actions (30/12/2026).
+  // Les six endpoints /api/messagerie/workers/* exécutent les traitements
+  // automatiques (réservation atomique, surveillance SMTP, relances, rapports)
+  // appelés EXCLUSIVEMENT par les workflows GitHub Actions avec
+  // `Authorization: Bearer CRON_SECRET` et SANS session NextAuth — fail-closed
+  // comme /api/cron/ : sans Bearer valide, 401 immédiat. Aucune API métier
+  // ne doit jamais envoyer un e-mail : ces routes ne sont pas destinées aux
+  // sessions navigateur (l'administration passe par /api/messagerie/*).
+  if (pathname.startsWith('/api/messagerie/workers/')) {
+    const authHeader = request.headers.get('authorization');
+    const machineOk = await enTeteEgalSecret(authHeader, 'CRON_SECRET');
+    const devSansSecret =
+      process.env.NODE_ENV === 'development' && !process.env.CRON_SECRET;
+    if (!machineOk && !devSansSecret) {
+      return Response.json({ erreur: 'Non autorisé' }, { status: 401 });
+    }
+    // A-07 : transmettre les en-têtes PURGÉS (sans x-user-*).
+    return NextResponse.next({
+      request: { headers: requestHeaders },
+      headers: securityHeaders,
+    });
+  }
+
   // ─── À partir d'ici, tout nécessite une authentification ────────────────
 
   const token = await lireTokenSession(request);

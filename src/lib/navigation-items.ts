@@ -31,11 +31,11 @@ import {
   LayoutDashboard, Inbox, Wrench, Calculator, Brain, MessageCircle,
   FileText, Globe, FileBarChart,
   Heart, Stethoscope, Building2, Zap, HeartPulse, Shield, Users,
-  TrendingUp, Gauge, LifeBuoy, ShieldCheck,
+  TrendingUp, Gauge, LifeBuoy, ShieldCheck, Mail,
 } from 'lucide-react';
 import type { NiveauPermission } from './modules-permissionnables';
 
-export type View = 'direction' | 'dossiers' | 'technique' | 'comptabilite' | 'import' | 'reporting' | 'ia' | 'chat' | 'portail' | 'assures' | 'prestataires' | 'societes' | 'utilisateurs' | 'permissions' | 'profil' | 'configuration' | 'sante' | 'journal' | 'kpi-collaborateurs' | 'ma-performance' | 'aide';
+export type View = 'direction' | 'dossiers' | 'technique' | 'comptabilite' | 'import' | 'reporting' | 'ia' | 'chat' | 'portail' | 'assures' | 'prestataires' | 'societes' | 'utilisateurs' | 'permissions' | 'profil' | 'configuration' | 'sante' | 'journal' | 'kpi-collaborateurs' | 'ma-performance' | 'messagerie' | 'aide';
 
 export interface ItemNavigation {
   key: View;
@@ -93,6 +93,11 @@ export const allNavItems: ItemNavigation[] = [
   // ADMINISTRATEUR (global + paramétrage) ; DIRECTION_GENERALE (consultation
   // globale, R1) ; RESPONSABLE_SERVICE (portée forcée côté serveur à son
   // service, R2 — l'UI n'affiche que son service, la garde est serveur).
+  // ─── Service de messagerie (30/12/2026) ──────────────────────────────────
+  // ADMINISTRATEUR : administration complète (modes de livraison, serveurs
+  // SMTP, file d'attente, rapports) ; DIRECTION_GENERALE : consultation
+  // (supervision seule — écritures refusées au Edge, module « messagerie »).
+  { key: 'messagerie', label: 'Messagerie & Notifications', icon: Mail, section: 'CONFIGURATION', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE'] },
   { key: 'kpi-collaborateurs', label: 'Performance des collaborateurs', icon: TrendingUp, section: 'CONFIGURATION', roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'] },
   // « Mon tableau de bord » — espace personnel de CHAQUE utilisateur (vues
   // internes uniquement, Direction Générale incluse) : le serveur mesure
