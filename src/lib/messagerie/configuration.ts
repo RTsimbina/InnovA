@@ -58,7 +58,10 @@ export function preparerServeur(serveur: ServeurSmtp): ServeurAvecSecret {
 
 /**
  * Résout l'ordre de livraison effectif pour la configuration courante :
- * liste de serveurs actifs dans l'ordre de tentative (vide → chaîne legacy).
+ * liste de serveurs actifs dans l'ordre de tentative. Vide si l'interrupteur
+ * général `actif` est à false ou si aucun serveur valide — le moteur de
+ * livraison conserve alors le message en file (plus aucune chaîne de repli
+ * depuis le retrait du service legacy).
  */
 export async function resoudreCheminActif(): Promise<{
   mode: ModeLivraison;
@@ -68,6 +71,9 @@ export async function resoudreCheminActif(): Promise<{
   const mode = (MODES_LIVRAISON as Record<string, string>)[config.modeLivraison]
     ? (config.modeLivraison as ModeLivraison)
     : MODES_LIVRAISON.PRINCIPAL_SECOURS;
+  // Interrupteur général : false → aucune livraison (messages conservés en
+  // file d'attente jusqu'à réactivation).
+  if (!config.actif) return { mode, chemin: [] };
   const serveurs = await obtenirServeursActifs();
   const parId = new Map(serveurs.map((s) => [s.id, s]));
   const chemin = ordonnerChemin(

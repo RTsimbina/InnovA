@@ -741,6 +741,12 @@ model ModeCalculAppelFonds {
   updatedAt     DateTime  @updatedAt
 }
 
+// ─── RELIQUE LEGACY (30/12/2026) — plus lue nulle part ──────────────────────
+// L'ancienne configuration SMTP du service de messagerie (remplacée par le
+// routage administré ServeurSmtp + ConfigurationMessagerie). Le modèle et la
+// table sont conservés SANS lecture ni écriture (aucune migration destructive)
+// pour permettre une éventuelle récupération de données ; à supprimer plus tard
+// après validation prolongée.
 model ConfigurationEmail {
   id        String   @id @default(cuid())
   smtpHost  String
@@ -1285,8 +1291,9 @@ model ServeurSmtp {
 // Une seule ligne (id fixe "messagerie"), créée automatiquement au premier
 // accès. Le mode de livraison est administrable depuis l'interface sans
 // modifier le code source (décision 3 de la spécification consolidée).
-// actif = false → l'ancienne chaîne de livraison (Resend / ConfigurationEmail
-// / env) reprend la main : bascule de repli contrôlée, jamais d'interruption.
+// actif = false → interrupteur général : AUCUNE livraison (les messages
+// restent en file d'attente jusqu'à réactivation — la chaîne legacy a été
+// retirée du moteur de livraison, le routage administré la remplace).
 model ConfigurationMessagerie {
   id             String   @id @default("messagerie")
   /// POSTFIX | ENTREPRISE | PRINCIPAL_SECOURS — MODES_LIVRAISON

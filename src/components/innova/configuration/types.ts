@@ -2,6 +2,10 @@
  * Types et constantes de la vue Configuration (refactoring P2 — extraits du
  * monolithe configuration-view.tsx). Source unique partagée par le hook
  * use-bots-config et les présentateurs.
+ *
+ * 30/12/2026 : les types SMTP (SmtpConfigForm, SmtpConfigDB) sont retirés —
+ * la configuration e-mail vit dans la rubrique « Messagerie & Notifications »
+ * (ServeurSmtp + ConfigurationMessagerie).
  */
 import type { Bot } from 'lucide-react';
 
@@ -23,26 +27,6 @@ export interface MessageBot {
   reponse: string;
   lu: boolean;
   createdAt: string;
-}
-
-export interface SmtpConfigForm {
-  smtpHost: string;
-  smtpPort: string;
-  smtpUser: string;
-  smtpPass: string;
-  smtpFrom: string;
-  emailRapportDestinataire: string;
-}
-
-export interface SmtpConfigDB {
-  id: string;
-  smtpHost: string;
-  smtpPort: number;
-  smtpUser: string;
-  smtpFrom: string;
-  emailRapportDestinataire: string | null;
-  actif: boolean;
-  updatedAt: string;
 }
 
 export function formatDate(d: string) {

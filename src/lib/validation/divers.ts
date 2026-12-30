@@ -5,43 +5,12 @@
 import { z } from "zod";
 import {
   avatarSchema,
-  dateOptionnelle,
-  emailOptionnel,
   emailSchema,
   idOptionnel,
   idSchema,
-  montantNonNegatifOptionnel,
   motDePasseSchema,
-  texteOptionnel,
   texteCourt,
 } from "./common";
-
-// ─── Configuration SMTP (/api/email-config) ─────────────────────────────────
-
-const smtpPortSchema = z.coerce
-  .number()
-  .int("Le port SMTP doit être un entier")
-  .min(1, "Port SMTP invalide")
-  .max(65535, "Port SMTP invalide")
-  .default(587);
-
-export const emailConfigSchema = z.object({
-  smtpHost: texteCourt(200, "Le serveur SMTP"),
-  smtpUser: texteCourt(200, "L'utilisateur SMTP"),
-  smtpPass: z.string().min(1, "Le mot de passe SMTP est requis"),
-  smtpFrom: emailSchema,
-  smtpPort: smtpPortSchema,
-  emailRapportDestinataire: emailOptionnel,
-  actif: z.boolean().optional(),
-});
-
-/** POST /api/email-config — test de connexion SMTP. */
-export const emailConfigTestSchema = z.object({
-  smtpHost: texteCourt(200, "Le serveur SMTP"),
-  smtpUser: texteCourt(200, "L'utilisateur SMTP"),
-  smtpPass: z.string().min(1, "Le mot de passe SMTP est requis"),
-  smtpPort: smtpPortSchema,
-});
 
 // ─── Profil (/api/profil) ───────────────────────────────────────────────────
 

@@ -53,12 +53,10 @@ vi.mock('dns', () => {
 });
 
 vi.mock('../email', () => ({
-  getTransporter: vi.fn(),
-  getSmtpConfig: vi.fn(),
-  verifierSMTP: vi.fn(),
+  // Adaptateur de compatibilité (30/12/2026) : smtpEstConfigureAsync +
+  // getEmailRapportDestinataire — l'ancienne config SMTP n'existe plus.
   smtpEstConfigureAsync: vi.fn(),
   getEmailRapportDestinataire: vi.fn(),
-  envoyerEmail: vi.fn(),
 }));
 
 vi.mock('./delivery', async (importOriginal) => ({

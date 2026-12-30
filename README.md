@@ -22,7 +22,7 @@ Next.js 16 (App Router) · React 19 · TypeScript · Prisma 6 · PostgreSQL (Neo
 | Service technique | Barèmes par société (taux de couverture, plafonds), exclusions, calcul du ticket modérateur, imports ISA |
 | Comptabilité | Imports Sage, import de suivi, vérification et paiement des dossiers |
 | Santé | Vérification d'assuré, consultation des actes, simulation de remboursement |
-| Messagerie | Service d'envoi centralisé (file d'attente en base), rapports mensuels |
+| Messagerie | Rubrique « Messagerie & Notifications » : serveurs SMTP administrés (Postfix InnovA + entreprise), file d'attente en base, notifications internes, automatisation GitHub Actions, rapports mensuels |
 | Reporting / tableaux de bord | KPI, rapports par société, exports, journal d'activité |
 | Assistant IA | Questions prédéfinies par rôle, analyse prédictive, bot multi-canaux — voir « Rôle de l'IA dans la plateforme » |
 | Sécurité / comptes utilisateurs | Utilisateurs, rôles, verrouillage de session, historique des paramètres, audit |
@@ -139,22 +139,30 @@ ensuite la migration `20260904000000_baseline_postgresql` comme déjà appliqué
 (`prisma migrate resolve --applied`), puis affiche l'état final. Les migrations
 **futures**, elles, seront appliquées réellement par `npm run db:migrate:deploy`.
 
-## Service de messagerie centralisé
+## Messagerie & Notifications
 
 La plateforme envoie ses e-mails (réinitialisation de mot de passe, rapports
-mensuels, notifications, tests) via un **service centralisé** : file
-d'attente en base (`CourrielSortant`), worker avec réclamation atomique
-(`FOR UPDATE SKIP LOCKED`), retries à backoff exponentiel, quotas et
-anti-abus, journal complet — remise finale par le relais SMTP du domaine
-d'expédition (Resend / Brevo / SMTP2GO…), jamais via les API Gmail/Yahoo/Outlook.
+mensuels, notifications, tests) via un **service centralisé à routage
+administré** : file d'attente en base (`CourrielSortant`), worker avec
+réclamation atomique (`FOR UPDATE SKIP LOCKED`), retries à backoff
+exponentiel, quotas et anti-abus, journal complet — remise finale par les
+**serveurs SMTP administrés** (Postfix autonome InnovA + serveur de
+messagerie de l'entreprise, modes `POSTFIX` / `ENTREPRISE` /
+`PRINCIPAL_SECOURS`), jamais via les API Gmail/Yahoo/Outlook.
 
-- Architecture, domaine d'envoi et procédure SPF / DKIM / DMARC :
+**30/12/2026 — remplacement du service legacy** : les anciennes voies (Resend,
+relais SMTP `ConfigurationEmail` / `SMTP_*`) ont été retirées du moteur de
+livraison ; le routage administré est l'unique voie (les messages restent en
+file si aucun serveur n'est actif).
+
+- Architecture, serveurs administrés et procédure SPF / DKIM / DMARC :
   **[docs/MESSAGERIE.md](docs/MESSAGERIE.md)**
 - API : `POST /api/mail/send` (envoi), `GET /api/mail` (logs & suivi),
   `POST /api/mail/process` (worker : cron, clé API ou admin),
-  `GET /api/mail/dns-check` (statut SPF / DKIM / DMARC)
-- UI : page **Configuration → Service de messagerie centralisé** — monitoring
-  24 h, statut du domaine, e-mail de test, traitement manuel de la file
+  `/api/messagerie/*` (administration : serveurs, mode, supervision)
+- UI : rubrique **Messagerie & Notifications** — centre de notifications,
+  e-mails, file d'attente, configuration SMTP (serveurs + mode),
+  historique, automatisation (six workers GitHub Actions)
 
 ## Rôle de l'IA dans la plateforme
 

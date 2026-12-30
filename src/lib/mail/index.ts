@@ -20,14 +20,15 @@
  *   └─────────────────────────────────────────────┘
  *        │
  *        ▼
- *   Moteur de livraison (delivery.ts) — SMTP + DNS/MX + Retry
- *        │  remise au RELAIS SMTP du domaine d'envoi
+ *   Moteur de livraison (delivery.ts) — routage administré + Retry
+ *        │  remise aux serveurs SMTP ADMINISTRÉS (ServeurSmtp)
+ *        │  Postfix InnovA / messagerie entreprise / principal + secours
  *        └──────→ Gmail / Yahoo / Outlook / domaines pro
  *
- * Point clé : la plateforme n'envoie JAMAIS directement à Gmail/Yahoo via
- * leurs API. Elle remet le message à SON relais SMTP (voir docs/MESSAGERIE.md
- * pour l'identité d'expéditeur SPF / DKIM / DMARC), qui résout le DNS/MX du
- * destinataire et négocie la remise finale.
+ * Point clé : la plateforme n'envoie JAMAIS directement à Gmail/Yahoo. Elle
+ * remet le message à ses serveurs SMTP administrés (configurés dans
+ * Messagerie & Notifications → Configuration SMTP, voir docs/MESSAGERIE.md),
+ * qui résolvent le DNS/MX du destinataire et négocient la remise finale.
  *
  * UN SEUL point d'entrée : `envoyerCourriel()`. Toute la plateforme (récupération
  * de mot de passe, rapports mensuels, PDF, tests SMTP, notifications) doit y passer.
@@ -286,7 +287,7 @@ export function envoyerReinitialisationMdp(donnees: {
 // Purge code mort : envoyerNotification supprimé (jamais référencé hors de ce
 // module) — le template 'notification' reste disponible via envoyerCourriel.
 
-/** E-mail de test (page Configuration) — livraison immédiate. */
+/** E-mail de test (Messagerie & Notifications) — livraison immédiate. */
 export function envoyerEmailTest(destinataire: string, sourceId?: string): Promise<ResultatCourriel> {
   return envoyerCourriel({
     destinataires: [destinataire],

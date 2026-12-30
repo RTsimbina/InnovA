@@ -120,7 +120,7 @@ describe('vueDeRoute — hors matrice', () => {
 describe('vueDeRoute — mapping route → module', () => {
   const cas: Array<[string, string]> = [
     ['/api/dossiers', 'dossiers'], ['/api/dic', 'dossiers'], ['/api/upload', 'dossiers'],
-    ['/api/alertes', 'dossiers'], ['/api/import', 'import'], ['/api/email-mensuel', 'import'],
+    ['/api/alertes', 'dossiers'], ['/api/import', 'import'],
     ['/api/kpis', 'direction'], ['/api/technique/societes', 'technique'],
     ['/api/baremes', 'technique'], ['/api/comptabilite/rapprochement', 'comptabilite'],
     ['/api/appels-fonds', 'comptabilite'], ['/api/contrats', 'societes'],
@@ -131,7 +131,7 @@ describe('vueDeRoute — mapping route → module', () => {
     ['/api/kpi/performance', 'kpi-collaborateurs'], ['/api/ia', 'ia'],
     ['/api/assistant', 'chat'], ['/api/aide', 'aide'], ['/api/portail', 'portail'],
     ['/api/utilisateurs', 'utilisateurs'], ['/api/historique-parametres', 'journal'],
-    ['/api/bot-status', 'configuration'], ['/api/email-config', 'configuration'],
+    ['/api/bot-status', 'configuration'],
   ];
   it.each(cas)('%s → %s', (route, vue) => {
     expect(vueDeRoute(route)).toBe(vue);
@@ -160,8 +160,6 @@ describe('niveauRequis — consultation ≠ modification ≠ administration', ()
   it('matrice 14/12/2026 : la configuration bots passe au régime standard (M pour DG/RS)', () => {
     expect(niveauRequis('/api/bot-status', 'GET')).toBe('CONSULTATION');
     expect(niveauRequis('/api/bot-messages', 'POST')).toBe('MODIFICATION');
-    expect(niveauRequis('/api/email-config', 'PUT')).toBe('MODIFICATION');
-    expect(niveauRequis('/api/mail/dns-check', 'GET')).toBe('CONSULTATION');
   });
 
   it('l\u2019Assistant IA : discuter est un acte de CONSULTATION (même POST)', () => {
@@ -227,8 +225,8 @@ describe('Edge DIRECTION_GENERALE — modules M ouverts, modules C/CAUCUN fermé
     ['/api/prestataires/groupes', 'POST'], ['/api/societes', 'POST'],
     ['/api/contrats', 'POST'], ['/api/sante/simuler-acte', 'POST'],
     ['/api/controle-medical', 'POST'], ['/api/utilisateurs', 'POST'],
-    ['/api/bot-messages', 'POST'], ['/api/email-config', 'PUT'],
-    ['/api/upload', 'POST'], ['/api/email-mensuel', 'POST'],
+    ['/api/bot-messages', 'POST'],
+    ['/api/upload', 'POST'],
   ];
   it.each(ecritureDG)('DG %s %s → autorisé (module en MODIFICATION)', (route, method) => {
     expect(matchPermission(route, method, 'DIRECTION_GENERALE').allowed).toBe(true);

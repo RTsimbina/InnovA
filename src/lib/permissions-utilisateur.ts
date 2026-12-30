@@ -301,7 +301,6 @@ const ROUTE_VUES: Array<{ prefixe: string; vue: string }> = [
   { prefixe: '/api/upload', vue: 'dossiers' },
   { prefixe: '/api/alertes', vue: 'dossiers' },
   { prefixe: '/api/import', vue: 'import' },
-  { prefixe: '/api/email-mensuel', vue: 'import' },
   { prefixe: '/api/kpis', vue: 'direction' },
   // Prévisualisation barème/plafond du formulaire de dossier (audit 2026-12) :
   // étape de CRÉATION de dossier → module « dossiers » (ACCUEIL et COMPTABILITE
@@ -339,8 +338,6 @@ const ROUTE_VUES: Array<{ prefixe: string; vue: string }> = [
   { prefixe: '/api/historique-parametres', vue: 'journal' },
   { prefixe: '/api/bot-messages', vue: 'configuration' },
   { prefixe: '/api/bot-status', vue: 'configuration' },
-  { prefixe: '/api/email-config', vue: 'configuration' },
-  { prefixe: '/api/mail/dns-check', vue: 'configuration' },
   { prefixe: '/api/mail', vue: 'configuration' },
   // ─── Service de messagerie (30/12/2026) — module « messagerie » ──────────
   // Les workers (/api/messagerie/workers/*) sont HORS matrice (accès machine
