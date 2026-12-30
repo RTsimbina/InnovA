@@ -558,16 +558,7 @@ export const API_PERMISSIONS: Record<
   '/api/bot-status': {
     roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
   },
-  '/api/email-mensuel': {
-    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'ACCUEIL', 'RESPONSABLE_SERVICE'],
-    methods: {
-      DELETE: ['ADMINISTRATEUR'],
-    },
-  },
-  '/api/email-config': {
-    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'],
-  },
-  // ─── Service de messagerie centralisé ────────────────────────────────────
+  // ─── Service de messagerie (façade d'envoi) ─────────────────────────────────────────
   '/api/mail': {
     roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'], // GET = logs et suivi des envois
     methods: {
@@ -585,9 +576,6 @@ export const API_PERMISSIONS: Record<
     methods: {
       POST: ['ADMINISTRATEUR', 'TECHNIQUE'],
     },
-  },
-  '/api/mail/dns-check': {
-    roles: ['ADMINISTRATEUR', 'DIRECTION_GENERALE', 'RESPONSABLE_SERVICE'], // GET = statut SPF / DKIM / DMARC du domaine
   },
   // ─── Service de messagerie (30/12/2026) — administration & supervision ────
   // Neon = centre de gestion des notifications ; GitHub Actions = traitements

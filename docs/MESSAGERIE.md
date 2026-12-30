@@ -1,56 +1,66 @@
-# Service de messagerie centralisé — InnovA
+# Messagerie & Notifications — service d'e-mails intégré
 
 > Objectif : permettre à la plateforme d'envoyer des e-mails vers **n'importe quelle
-> adresse** — Gmail, Yahoo, Outlook ou domaine professionnel — via un service d'envoi
-> centralisé, sécurisé, limité en volume et entièrement traçable.
+> adresse** — Gmail, Yahoo, Outlook ou domaine professionnel — via des **serveurs SMTP
+> administrés** (Postfix autonome InnovA + serveur de messagerie de l'entreprise),
+> un service centralisé sécurisé, limité en volume et entièrement traçable.
+>
+> **30/12/2026 — REMPLACEMENT** : le routage administré (ServeurSmtp +
+> ConfigurationMessagerie, PR #37) est l'UNIQUE voie de livraison. Les anciennes
+> voies (Resend, relais SMTP `ConfigurationEmail` / variables `SMTP_*`) ont été
+> retirées du moteur de livraison — le service administré les remplace, il ne les
+> complète pas. Sans serveur actif, les messages restent en file d'attente (aucune
+> perte) et partent dès que l'infrastructure est configurée.
 
 ---
 
-## 1. Architecture cible
+## 1. Architecture
 
 ```
-┌──────────────────────────────┐
-│        LA PLATEFORME         │
-│                              │
-│  Utilisateurs / Applications │
-│  (routes API, cron, portail) │
-└──────────────┬───────────────┘
-               │  POST /api/mail/send
-               │  (session NextAuth ou clé API Bearer)
-               ▼
-┌──────────────────────────────┐
-│        MAIL SERVICE          │
-│  src/lib/mail/               │
-│                              │
-│  1. Authentification  → api-auth.ts + authorize.ts (rôles) + proxy.ts
-│  2. Validation        → validate.ts    (syntaxe RFC, CRLF, MX)
-│  3. Rate Limiting     → rate-limit.ts  (par destinataire + global)
-│  4. Anti-abus         → anti-abuse.ts  (domaines jetables, tailles)
-│  5. File d'attente    → queue.ts       (table CourrielSortant, retry)
-│  6. Génération du msg → templates.ts   (layout commun, échappement)
-│  7. Logs et suivi     → table CourrielSortant + GET /api/mail
-└──────────────┬───────────────┘
-               │
-               ▼
-┌──────────────────────────────┐
-│     MOTEUR DE LIVRAISON      │
-│  delivery.ts                 │
-│  SMTP + DNS/MX + Retry       │
-│  (backoff 1 min → 6 h)       │
-└──────────────┬───────────────┘
-               │ remise au relais SMTP du domaine d'envoi
-       ┌───────┼────────┐
-       ▼       ▼        ▼
-     Gmail   Yahoo    Outlook
+┌──────────────────────────────────┐
+│           LA PLATEFORME          │
+│  Utilisateurs / Applications     │
+│  (routes API, cron, portail)     │
+└───────────────┬──────────────────┘
+                │  POST /api/mail/send
+                │  (session NextAuth ou clé API Bearer)
+                ▼
+┌──────────────────────────────────┐
+│         MAIL SERVICE             │
+│  src/lib/mail/                   │
+│                                  │
+│  1. Authentification → api-auth.ts + authorize.ts + proxy.ts          │
+│  2. Validation        → validate.ts    (syntaxe RFC, CRLF, MX)        │
+│  3. Rate Limiting     → rate-limit.ts  (par destinataire + global)    │
+│  4. Anti-abus         → anti-abuse.ts  (domaines jetables, tailles)   │
+│  5. File d'attente    → queue.ts       (table CourrielSortant, retry) │
+│  6. Génération du msg → templates.ts   (layout commun, échappement)   │
+│  7. Logs et suivi     → table CourrielSortant + GET /api/mail         │
+└───────────────┬──────────────────┘
+                │
+                ▼
+┌──────────────────────────────────────────────────────┐
+│      MOTEUR DE LIVRAISON — delivery.ts               │
+│      Routage ADMINISTRÉ (unique chaîne) :            │
+│        ConfigurationMessagerie (Neon)                │
+│          POSTFIX           → [Postfix InnovA]        │
+│          ENTREPRISE        → [SMTP Entreprise]       │
+│          PRINCIPAL_SECOURS → [principal, …secours]   │
+│      bascule contrôlée + anti-doublon (INCERTAIN)    │
+└───────────────┬──────────────────────────────────────┘
+                │  remise aux serveurs SMTP administrés
+        ┌───────┴────────┐
+        ▼                ▼
+   Postfix InnovA   SMTP Entreprise  ──→  Gmail / Yahoo / Outlook
 ```
 
-**Point clé** : la plateforme n'envoie jamais directement à Gmail/Yahoo via leurs API.
-Le service remet le message à **son relais SMTP** (fournisseur spécialisé ou serveur de
-messagerie du domaine), qui identifie le serveur du destinataire grâce au **DNS/MX**,
-puis négocie la remise finale via SMTP. C'est exactement le rôle du moteur de livraison
-(`delivery.ts`), qui délègue la dernière partie au relais.
+**Point clé** : la plateforme n'envoie jamais directement à Gmail/Yahoo. Elle
+remet le message à **ses serveurs SMTP administrés** (configurés dans
+« Messagerie & Notifications → Configuration SMTP »), qui identifient le
+serveur du destinataire grâce au **DNS/MX** puis négocient la remise finale.
 
-Tout le code du service vit dans `src/lib/mail/` :
+Tout le code du service vit dans `src/lib/mail/` ; le routage administré dans
+`src/lib/messagerie/` :
 
 | Module | Rôle |
 |---|---|
@@ -58,157 +68,64 @@ Tout le code du service vit dans `src/lib/mail/` :
 | `api-auth.ts` | Clé API machine (`MAIL_API_KEY` / `CRON_SECRET`), comparaison en durée constante |
 | `validate.ts` | Syntaxe RFC 5322, longueur, injection CRLF, normalisation anti-contournement, vérification DNS/MX avec cache |
 | `anti-abuse.ts` | Domaines jetables, liste noire/blanche, plafonds taille & destinataires |
-| `rate-limit.ts` | Fenêtre glissante 1 h : plafond par destinataire normalisé + plafond global (comptage en base, fiable en serverless) |
+| `rate-limit.ts` | Fenêtre glissante 1 h : plafond par destinataire normalisé + plafond global (comptage en base) |
 | `queue.ts` | File persistante, claim atomique `FOR UPDATE SKIP LOCKED`, retry avec backoff exponentiel, orphelins, purge, statistiques |
 | `templates.ts` | Layout HTML commun, échappement systématique, version texte alternée |
-| `resend.ts` | Transport Resend — API HTTPS native (SDK `resend`), classification des erreurs, vérification clé + domaines |
-| `delivery.ts` | Moteur de livraison : Resend (API) si la clé est définie, sinon SMTP nodemailer ; classification temporaire/permanente des erreurs |
-| `mail.test.ts` | 52 tests unitaires (vitest) |
+| `delivery.ts` | Moteur de livraison : routage administré UNIQUEMENT (legacy retiré), classification temporaire/permanente/ambiguë |
+| `messagerie/configuration.ts` | Singleton `ConfigurationMessagerie`, résolution du chemin (fonction pure `ordonnerChemin`) |
+| `messagerie/livraison.ts` | Transport nodemailer par `ServeurSmtp` (mot de passe déchiffré AES-256-GCM), détection des remises ambiguës, vérification de santé |
+| `messagerie/workers.ts` | Les six traitements automatiques (voir §6) |
 
 ---
 
-## 2. Étape 1 — Créer ton domaine d'envoi (identité d'expéditeur)
+## 2. Étape 1 — Créer les serveurs administrés (interface)
 
-Il est préférable que la plateforme envoie les e-mails depuis un domaine que la
-plateforme contrôle :
+Les deux infrastructures se créent et s'administrent **depuis l'interface**,
+sans redéploiement : **Messagerie & Notifications → Configuration SMTP →
+Ajouter un serveur**.
 
-```
-notifications@maplateforme.com
-support@maplateforme.com
-noreply@maplateforme.com
-```
-
-⚠️ **N'envoyez jamais** en production via `monservice@gmail.com` : Gmail réécrit le
-champ `From` (SPF du domaine non contrôlé), la délivrabilité est mauvaise et les
-quotas d'envoi sont faibles. Une adresse Gmail ne peut servir que pour des tests.
-
-L'objectif est d'avoir une **véritable identité d'expéditeur** :
-
-```
-                maplateforme.com
-                       │
-       ┌───────────────┼───────────────┐
-       ▼               ▼               ▼
-   SPF record      DKIM record      DMARC record
-```
-
-Ces trois mécanismes sont **essentiels** pour que Gmail, Yahoo et Outlook puissent
-vérifier que la plateforme est autorisée à envoyer des e-mails au nom du domaine :
-
-| Enregistrement | Rôle | Exemple (zone DNS `maplateforme.com`) |
+| Serveur | Type | Contenu à saisir |
 |---|---|---|
-| **SPF** | Liste les serveurs autorisés à envoyer pour le domaine | `maplateforme.com. TXT "v=spf1 include:_spf.fournisseur-smtp.com -all"` |
-| **DKIM** | Signature cryptographique du message, vérifiée par le destinataire | `smtp._domainkey.maplateforme.com. CNAME dkim.fournisseur-smtp.com` (sélecteur fourni par le relais) |
-| **DMARC** | Politique d'alignement + rapports d'abus | `_dmarc.maplateforme.com. TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc@maplateforme.com; fo=1"` |
+| « Postfix InnovA » | `POSTFIX` | hôte, port (25/465/587/2525), sécurité (`AUCUNE`/`STARTTLS`/`SSL`), identifiants réels, expéditeur par défaut (`emailExpediteur`) |
+| « SMTP Entreprise » | `ENTREPRISE` | idem — serveur de messagerie déjà disponible dans l'entreprise |
 
-### Procédure recommandée
+Le mot de passe est chiffré **AES-256-GCM** (`SERVER_ENCRYPTION_KEY`) et
+n'est JAMAIS renvoyé en clair par l'API. Chaque serveur se teste par un
+handshake (« Tester la connexion » — aucun envoi) et est surveillé toutes les
+30 minutes par le worker dédié (état `OK` / `INDISPONIBLE` affiché dans
+l'interface).
 
-1. **Choisir un relais SMTP spécialisé** — **Resend (recommandé pour Vercel)**,
-   Brevo, SMTP2GO, Mailgun, Amazon SES, Postmark… — la remise finale à
-   Gmail/Yahoo/Outlook est déléguée à ce fournisseur, qui gère aussi la réputation
-   IP et le traitement des bounces.
-2. **Enregistrer le domaine** (`maplateforme.com`) dans la console du fournisseur.
-3. **Publier les enregistrements** SPF / DKIM / DMARC fournis dans la zone DNS.
-   - Démarrer avec `p=none` sur DMARC le temps des tests, puis durcir vers
-     `p=quarantine` et enfin `p=reject`.
-4. **Créer les adresses d'expédition** : `notifications@`, `noreply@`, `support@`.
-5. **Configurer le relais** dans la plateforme (page Configuration → stocké chiffré
-   AES-256-GCM dans `ConfigurationEmail`, ou variables d'environnement) :
+### Étape 2 — Choisir le mode de livraison
 
-```
-SMTP_HOST=smtp-votre-fournisseur.com
-SMTP_PORT=587            # STARTTLS — jamais 25 (bloqué par Vercel), 465 déconseillé en serverless
-SMTP_USER=votre-utilisateur
-SMTP_PASS=votre-mot-de-passe
-SMTP_FROM=notifications@maplateforme.com
-```
+**Messagerie & Notifications → Configuration SMTP → Mode de livraison** :
 
-6. **Vérifier** : page Configuration → test SMTP, puis vérifier l'en-tête reçu dans
-   la boîte Gmail (onglet « Original ») : `SPF: PASS`, `DKIM: PASS`, `DMARC: PASS`.
+| Mode | Chemin effectif |
+|---|---|
+| `POSTFIX` | [Postfix InnovA] |
+| `ENTREPRISE` | [SMTP Entreprise] |
+| `PRINCIPAL_SECOURS` | [principal, secours] — bascule automatique désactivable (bascule manuelle) |
 
-### Relais actif : Resend (déploiement Vercel)
+Effectif **immédiatement** après enregistrement (aucun redéploiement).
+L'interrupteur général `actif` coupe TOUTE livraison : les messages restent
+alors en file d'attente jusqu'à réactivation (aucune perte, plus aucune voie
+de repli legacy).
 
-Resend gère le mail de la plateforme. Deux voies de livraison, choisies
-automatiquement par `delivery.ts` :
+### Identité d'expéditeur (SPF / DKIM / DMARC)
 
-1. **API HTTPS native (voie par défaut)** — dès que `RESEND_API_KEY` est définie,
-   les messages partent via le SDK officiel (`resend`, module `src/lib/mail/resend.ts`) :
-   un simple appel HTTPS `POST /emails`, **aucun port SMTP requis** — la voie la
-   plus fiable sur Vercel (port 25 bloqué, connexions sortantes longues découragées).
-   Les pièces jointes partent en base64 ; CC/BCC/Reply-To sont supportés.
-2. **SMTP `smtp.resend.com:587` (secours)** — forçable avec `MAIL_TRANSPORT=smtp` :
-   utilisateur littéral `resend`, mot de passe = clé API. Utile si l'API est
-   indisponible ou pour un relais alternatif (Brevo, SMTP2GO…).
+Pour que Gmail, Yahoo et Outlook acceptent les messages, le domaine
+d'expédition de chaque serveur doit publier ses enregistrements
+d'authentification dans la zone DNS :
 
-Forçage : `MAIL_TRANSPORT=resend|smtp|auto` (défaut `auto` = Resend si la clé
-existe, sinon SMTP). Délivrabilité gérée (infrastructure Amazon SES), 3 000
-e-mails/mois gratuits, logs par message dans le dashboard.
+| Enregistrement | Rôle |
+|---|---|
+| **SPF** | Liste les serveurs autorisés à envoyer pour le domaine |
+| **DKIM** | Signature cryptographique du message, vérifiée par le destinataire |
+| **DMARC** | Politique d'alignement + rapports d'abus (`p=none` en observation, puis `quarantine`, enfin `reject`) |
 
-**Étape 1 — Compte et domaine**
-
-1. Créer un compte sur [resend.com](https://resend.com), puis générer une clé API
-   (Dashboard → API Keys → `re_…`). Cette clé sert à la fois de `SMTP_PASS` (usage
-   SMTP de la plateforme) et de clé API (usage HTTP, ex. d'autres outils).
-2. Dashboard → **Domains → Add domain** → saisir le domaine d'expédition, idéalement
-   un sous-domaine dédié (ex. `mail.maplateforme.com`) pour isoler la réputation.
-3. Publier dans la zone DNS les 3 enregistrements **exactement comme fournis par
-   Resend** (ne jamais recopier un exemple générique) — structure type :
-
-| Type | Nom (sous le domaine) | Valeur (type) | Rôle |
-|---|---|---|---|
-| TXT | (racine) | `v=spf1 include:amazonses.com ~all` | SPF — serveurs d'émission autorisés |
-| CNAME | `resend._domainkey` | `xxxx.dkim.amazonses.com` | DKIM — clé publique, sélecteur `resend` |
-| TXT | `_dmarc` | `v=DMARC1; p=none; rua=mailto:dmarc@maplateforme.com` | DMARC — commencer en observation |
-
-4. Attendre la propagation (5 min à 24 h) puis cliquer **Verify** dans Resend.
-   Tant que le domaine n'est pas vérifié, Resend reste en **mode test** : il ne
-   délivre qu'vers l'adresse du compte lui-même.
-
-**Étape 2 — Variables d'environnement (Vercel / .env)**
-
-```
-RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxxxx   # API native — voie par défaut
-MAIL_TRANSPORT=auto                        # resend | smtp | auto (défaut)
-MAIL_FROM_EMAIL=noreply@mail.maplateforme.com   # From requis par l'API + domaine lu par /api/mail/dns-check
-MAIL_DKIM_SELECTOR=resend            # Resend publie la clé sur « resend », pas « mail »
-MAIL_CONTACT=support@maplateforme.com
-
-# Secours SMTP (facultatif) — sinon laisser vide :
-SMTP_HOST=smtp.resend.com
-SMTP_PORT=587                        # STARTTLS — Vercel bloque le port 25
-SMTP_USER=resend                     # littéral : toujours « resend »
-SMTP_PASS=re_xxxxxxxxxxxxxxxxxxxxxx  # clé API Resend
-SMTP_FROM=noreply@mail.maplateforme.com
-```
-
-Ajouter/modifier ces variables sur Vercel → Settings → Environment Variables,
-puis **redéployer** (les variables ne s'appliquent qu'aux nouveaux builds).
-
-**Étape 3 — Quotas : rester sous la limite gratuite**
-
-Le plan gratuit Resend autorise **100 e-mails/jour** (3 000/mois). Le plafond
-applicatif `MAIL_MAX_GLOBAL_HOUR` (défaut 300/h) cale les rafales, pas le plafond
-journalier du relais : au-delà de 100/jour, Resend rejette en erreur SMTP temporaire,
-que la file absorbe par backoff (1 min → 6 h) avant passage en ECHEC. Recommandations :
-
-- `MAIL_MAX_GLOBAL_HOUR=80` borne le débit horaire et laisse la marge au quota
-  journalier (les rapports mensuels volumineux partent étalés par la file) ;
-- surveiller les quotas sur le dashboard Resend (Logs → bounces / rate limited) ;
-- si le volume croît, passer au plan payant Resend plutôt que de durcir les retries.
-
-**Pièges Resend à connaître**
-
-| Piège | Effet observable | Parade |
-|---|---|---|
-| Sélecteur DKIM non aligné | dns-check affiche DKIM `ABSENT` à tort | `MAIL_DKIM_SELECTOR=resend` |
-| Domaine non Verify | rejet de tout destinataire externe (mode test) | publier les DNS + Verify dans Resend |
-| `SMTP_FROM` hors domaine vérifié | rejet 403 du relais | expéditeur sur le domaine vérifié |
-| Port 25 ou 465 depuis Vercel | connexion rejetée/bloquée | `SMTP_PORT=587` uniquement |
-| > 100 e-mails/jour (gratuit) | erreurs SMTP temporaires en série | file + backoff absorbent ; ajuster `MAIL_MAX_GLOBAL_HOUR` |
-
-> 💡 Astuce : `mail-tester.com` donne une note de délivrabilité et montre quel
-> enregistrement manque. `dig TXT maplateforme.com` / `dig TXT _dmarc.maplateforme.com`
-> vérifient la propagation DNS.
+Les valeurs exactes sont celles du fournisseur du domaine concerné (Postfix
+autonome : enregistrements du serveur ; entreprise : ceux de son service de
+messagerie). Astuce : `mail-tester.com` note la délivrabilité et montre quel
+enregistrement manque ; `dig TXT domaine` vérifie la propagation.
 
 ---
 
@@ -220,16 +137,22 @@ EN_ATTENTE ──claim atomique──► EN_COURS ──2xx SMTP──► ENVOYE
     │   4xx / 552 / réseau       │
     └──── retry + backoff ◄──────┤   délais : 1 min → 5 min → 30 min → 2 h → 6 h
                                  │
-                                 └──5xx auth/destinataire──► ECHEC   (pas de retry inutile)
+                                 ├─5xx auth/destinataire──► ECHEC   (pas de retry inutile)
+                                 └─connexion perdue après soumission──► INCERTAIN
 ```
 
-- **Claim atomique** : `SELECT … FOR UPDATE SKIP LOCKED` — deux instances serverless
-  ne peuvent jamais traiter le même message (zéro envoi en double).
+- **Claim atomique** : `SELECT … FOR UPDATE SKIP LOCKED` — deux instances
+  serverless ne peuvent jamais traiter le même message (zéro envoi en double).
 - **Orphelins** : un message bloqué EN_COURS > 15 min (crash d'instance) est
   automatiquement remis EN_ATTENTE.
+- **Anti-doublon** : erreur pendant l'échange après soumission (timeout, reset)
+  → statut `INCERTAIN` + `incertainDepuis` : **ni retry ni bascule** —
+  vérification humaine (« Marquer livré » ou « Renvoyer » après confirmation
+  du destinataire). Les erreurs AVANT acceptation autorisent la bascule
+  secours (événement `BASCULE_SECOURS` journalisé).
 - **Purge** : ENVOYE purgés après 90 jours, ECHEC après 180 jours.
 - **Suivi** : chaque ligne `CourrielSortant` est un log (tentatives, erreur,
-  Message-ID, source, catégorie).
+  Message-ID, serveur utilisé, source, catégorie).
 
 ---
 
@@ -237,21 +160,11 @@ EN_ATTENTE ──claim atomique──► EN_COURS ──2xx SMTP──► ENVOYE
 
 ### `POST /api/mail/send` — demander un envoi
 
-Authentification : **session NextAuth** (rôles ADMINISTRATEUR, ACCUEIL, TECHNIQUE,
-COMPTABILITE) **ou** `Authorization: Bearer $MAIL_API_KEY` (appel machine).
+Authentification : **session NextAuth** (rôles ADMINISTRATEUR, ACCUEIL,
+TECHNIQUE, COMPTABILITE) **ou** `Authorization: Bearer $MAIL_API_KEY` (appel
+machine).
 
 ```bash
-# Via session (navigateur) — e-mail simple
-curl -X POST https://votre-domaine/api/mail/send \
-  -H "Content-Type: application/json" \
-  --cookie "next-auth.session-token=..." \
-  -d '{
-    "destinataires": ["comptable@entreprise.mg"],
-    "sujet": "Relance dossier 2026-114",
-    "texte": "Merci de vérifier le dossier 2026-114.",
-    "categorie": "NOTIFICATION"
-  }'
-
 # Via clé API — avec template et livraison immédiate
 curl -X POST https://votre-domaine/api/mail/send \
   -H "Authorization: Bearer $MAIL_API_KEY" \
@@ -292,50 +205,19 @@ curl "https://votre-domaine/api/mail?statut=ECHEC&limite=50"
 
 ### Timeline d'un message — `GET /api/mail?evenements=<id>`
 
-Chaque transition de statut est journalisée dans la table `CourrielEvenement`
-(rôle de la table `email_events` du plan, §10) : `MISE_EN_FILE`, `EN_COURS`,
-`ENVOYE`, `RETRY`, `ECHEC`, `RECUPERE` — horodatés, avec le Message-ID ou
-l'erreur SMTP associée. La journalisation est « best-effort » : une panne du
-journal n'interrompt jamais un envoi.
+Chaque transition de statut est journalisée dans la table `CourrielEvenement` :
+`MISE_EN_FILE`, `EN_COURS`, `ENVOYE`, `RETRY`, `ECHEC`, `RECUPERE`,
+`BASCULE_SECOURS` — horodatés, avec le Message-ID ou l'erreur SMTP associée.
+La journalisation est « best-effort » : une panne du journal n'interrompt
+jamais un envoi.
 
 ```bash
 curl "https://votre-domaine/api/mail?evenements=clxxx..."
-# → { evenements: [ { type: "MISE_EN_FILE", createdAt, message }, { type: "EN_COURS" }, { type: "ENVOYE", message: "Message-ID : <...>" } ] }
+# → { evenements: [ { type: "MISE_EN_FILE", createdAt, message }, { type: "ENVOYE", message: "Message-ID : <...>" } ] }
 ```
 
 La purge d'un message (ENVOYE > 90 j / ECHEC > 180 j) supprime automatiquement
 son historique d'événements (cascade PostgreSQL).
-
-### `GET /api/mail/dns-check` — statut SPF / DKIM / DMARC (ADMINISTRATEUR)
-
-Interroge le DNS public pour vérifier que le domaine d'expédition publie bien
-les enregistrements d'authentification attendus par Gmail / Yahoo / Outlook
-(plan §18-20). Le domaine est déduit de `MAIL_FROM_EMAIL` ou de l'expéditeur
-configuré ; le sélecteur DKIM vient de `MAIL_DKIM_SELECTOR` (défaut `resend`).
-La réponse inclut aussi `fournisseur` (`resend` | `smtp`) — le transport
-effectif affiché dans la page Configuration.
-
-```bash
-curl "https://votre-domaine/api/mail/dns-check"
-# → {
-#     "domaine": "votre-domaine.com", "selecteurDkim": "mail",
-#     "spf":   { "statut": "PASS", "enregistrement": "v=spf1 include:... ~all" },
-#     "dkim":  { "statut": "PASS", "enregistrement": "v=DKIM1; k=rsa; p=..." },
-#     "dmarc": { "statut": "PASS", "enregistrement": "v=DMARC1; p=none; rua=..." },
-#     "notes": [ ... ]
-#   }
-```
-
-Statuts possibles par enregistrement : `PASS` (publié), `ABSENT` (à publier —
-les valeurs exactes sont fournies par votre relais), `ERREUR` (résolution DNS).
-Les avertissements (SPF sans `~all`, DMARC en `p=none`, absence de `rua=`)
-guident la montée en sévérité progressive recommandée au plan : commencer en
-observation (`p=none`), puis `p=quarantine`, enfin `p=reject`.
-
-La même vérification est disponible en un clic dans la page **Configuration →
-Service de messagerie centralisé** (bouton « Revérifier »), avec un e-mail de
-test (`POST /api/mail/send`, template `test`) pour valider la réception réelle :
-Gmail → ⋮ → *Afficher l'original* → `SPF: PASS`, `DKIM: PASS`, `DMARC: PASS`.
 
 ### `POST /api/mail/process` — traiter la file
 
@@ -348,8 +230,18 @@ curl -X POST https://votre-domaine/api/mail/process \
   -H "Content-Type: application/json" -d '{"purge": true}'
 ```
 
-Actions : récupération des orphelins → traitement de la file (20 messages max par
-appel) → purge optionnelle du journal.
+Actions : récupération des orphelins → traitement de la file (20 messages max
+par appel) → purge optionnelle du journal. Le traitement régulier est assuré
+par le worker GitHub Actions `messagerie-traitement.yml` (§6).
+
+### Administration — `/api/messagerie/*`
+
+Routes d'administration du service (module « messagerie » — ADMINISTRATEUR en
+écriture, DG/RS en consultation) : configuration (mode, destinataires
+d'administration, relance, interrupteur), serveurs (CRUD + test de
+connexion), supervision de la file, notifications, rapports des workers.
+Accès machine fail-closed pour les workers : `/api/messagerie/workers/*`
+(Bearer `CRON_SECRET` uniquement, aucune session navigateur).
 
 ---
 
@@ -358,7 +250,7 @@ appel) → purge optionnelle du journal.
 | Variable | Défaut | Rôle |
 |---|---|---|
 | `MAIL_API_KEY` | — | clé API machine (`openssl rand -hex 32`) pour `/api/mail/send` et `/api/mail/process` |
-| `MAIL_SUBJECT_PREFIX` | `InnovA` | préfixe `[Préfixe]` ajouté aux sujets |
+| `MAIL_SUBJECT_PREFIX` | `Suivi Santé` | préfixe `[Préfixe]` ajouté aux sujets |
 | `MAIL_MX_CHECK` | `true` | vérification DNS/MX des domaines destinataires à l'admission |
 | `MAIL_MAX_PER_RECIPIENT_HOUR` | `10` | plafond/heure par destinataire (normalisé) |
 | `MAIL_MAX_GLOBAL_HOUR` | `300` | plafond/heure toute plateforme confondue |
@@ -367,35 +259,54 @@ appel) → purge optionnelle du journal.
 | `MAIL_MAX_ATTACHMENTS` / `MAIL_MAX_ATTACHMENTS_KB` | `5` / `8192` | pièces jointes |
 | `MAIL_BLOCKED_DOMAINS` | — | liste noire additionnelle (virgules) |
 | `MAIL_ALLOWED_DOMAINS` | — | si définie, seuls ces domaines sont acceptés |
-| `MAIL_CONTACT` | `support@innova.mg` | adresse de contact dans le pied des e-mails |
-| `MAIL_FROM_EMAIL` | — | adresse From (requis pour l'API Resend) et domaine lu par `/api/mail/dns-check` (défaut : expéditeur du relais configuré) |
-| `MAIL_DKIM_SELECTOR` | `resend` | sélecteur DKIM vérifié par le dns-check — `resend` avec Resend, `mail`/`brevo1`… selon le relais |
-| `RESEND_API_KEY` | — | clé API Resend (`re_…`) : active l'API HTTPS native du moteur de livraison |
-| `MAIL_TRANSPORT` | `auto` | `auto` (Resend si clé, sinon SMTP) · `resend` (forcé) · `smtp` (secours forcé) |
-| `CRON_SECRET` | — | secret Vercel Cron (aussi accepté par le service mail) |
+| `MAIL_CONTACT` | `support@suivisante.mg` | adresse de contact dans le pied des e-mails |
+| `EMAIL_RAPPORT_DESTINATAIRE` | — | repli du destinataire des rapports si aucun destinataire d'administration configuré dans Messagerie & Notifications |
+| `CRON_SECRET` | — | secret des workers GitHub Actions (messagerie + mail/process) |
 
-Configuration SMTP relais : voir §2 (page Configuration ou `SMTP_*`). Avec
-Resend : `SMTP_HOST=smtp.resend.com`, `SMTP_PORT=587`, `SMTP_USER=resend`,
-`SMTP_PASS=re_…`, `MAIL_DKIM_SELECTOR=resend`.
+**Variables retirées (30/12/2026)** : `RESEND_API_KEY`, `MAIL_TRANSPORT`,
+`MAIL_FROM_EMAIL`, `MAIL_DKIM_SELECTOR` et le couple `SMTP_HOST/PORT/USER/
+PASS/FROM` — l'expéditeur vient désormais de `ServeurSmtp.emailExpediteur`
+(administré par serveur dans l'interface). La table `ConfigurationEmail` reste
+en base comme relique sans lecture ni écriture (aucune migration destructive).
 
 ---
 
-## 6. Centralisation — qui envoie quoi désormais
+## 6. Automatisation — GitHub Actions (traitements exclusifs)
 
-| Cas d'usage | Avant | Après |
+| Workflow | Fréquence | Rôle |
 |---|---|---|
-| Réinitialisation de mot de passe | envoi SMTP direct (route publique) | file `RESET_MDP`, priorité 1, livraison immédiate, retry si SMTP momentanément en panne |
-| Rapport mensuel (cron + manuel) | envoi direct | file `RAPPORT_MENSUEL`, retry automatique, suivi par société |
-| Rapport PDF (`/api/reporting/rapport`) | envoi direct + pièce jointe | file `RAPPORT_PDF` avec pièce jointe base64 |
-| E-mail de test (Configuration) | envoi direct | file `TEST`, livraison immédiate + résultat dans la réponse |
+| `messagerie-traitement.yml` | 5 min | traitement de la file (livraison, retries, orphelins) |
+| `messagerie-bloques.yml` | 15 min | alerte des messages bloqués / INCERTAIN |
+| `messagerie-surveillance.yml` | 30 min | santé SMTP des serveurs administrés (handshake, aucun envoi) |
+| `messagerie-relances.yml` | 1 h | relance des notifications internes non lues (délai `relanceApresHeures`) |
+| `messagerie-alertes.yml` | jours ouvrés 07:30 (Antananarivo) | alerte du matin aux destinataires d'administration |
+| `messagerie-rapport.yml` | jours ouvrés 18:00 (Antananarivo) | rapport du soir (compteurs de la journée) |
 
-`envoyerEmail()` dans `src/lib/email.ts` est **déprécié** : tout nouvel envoi doit
-passer par `envoyerCourriel()` (`src/lib/mail/index.ts`), seul point de sortie
-autorisé — c'est ce qui garantit validation, quotas, retries et traçabilité partout.
+Les destinataires (alertes, rapport, bloqués/surveillance) se règlent dans
+**Messagerie & Notifications → Configuration SMTP → Destinataires
+d'administration** ; l'exécution effective se vérifie dans l'onglet
+**Automatisation** et les contenus publiés dans l'onglet **Historique**.
 
 ---
 
-## 7. Extension — recevoir sur son propre domaine (plus tard)
+## 7. Centralisation — qui envoie quoi
+
+| Cas d'usage | Voie |
+|---|---|
+| Réinitialisation de mot de passe | file `RESET_MDP`, priorité 1, livraison immédiate, retry si SMTP momentanément en panne |
+| Rapport mensuel (cron + manuel) | file `RAPPORT_MENSUEL`, retry automatique, suivi par société |
+| Rapport PDF (`/api/reporting/rapport`) | file `RAPPORT_PDF` avec pièce jointe base64 |
+| Alertes KPI | file `KPI_ALERTE` (quota par destinataire respecté) |
+| E-mail de test | file `TEST`, livraison immédiate + résultat dans la réponse |
+
+`envoyerCourriel()` (`src/lib/mail/index.ts`) reste le **seul point de sortie
+autorisé** — c'est ce qui garantit validation, quotas, retries et traçabilité
+partout. La sonde `smtpEstConfigureAsync()` (`src/lib/email.ts`) répond «
+configuré » dès qu'un serveur administré est actif.
+
+---
+
+## 8. Extension — recevoir sur son propre domaine (plus tard)
 
 Ce document couvre l'**envoi**. Pour la **réception** (`reception@maplateforme.com`
 dans la boîte « Réception courriels » de la plateforme), il faudra en plus :
